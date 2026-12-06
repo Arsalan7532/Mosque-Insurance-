@@ -1,0 +1,6 @@
+{
+  "name": "سامانه بیمه مساجد",
+  "description": "پرتال یکپارچه ثبت درخواست بیمه مساجد، بارگذاری مدارک، محاسبه حق بیمه، پرداخت آنلاین و پیگیری کارتابل بیمه‌نامه‌های فعال",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
