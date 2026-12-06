@@ -23,10 +23,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = 'django-insecure-q4l8)))kwwr=znbwm7ppwtfa*30(fn6fk3@l((*8j9x8+)wvg^'
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = False
 
-ALLOWED_HOSTS = []
-
+ALLOWED_HOSTS = ['bimemasajed.com','www.bimemasajed.com']
+CSRF_TRUSTED_ORIGINS = ['https://bimemasajed.com', 'https://www.bimemasajed.com', 'http://bimemasajed.com']
 
 # Application definition
 
@@ -60,7 +60,7 @@ ROOT_URLCONF = 'bimemasajed1.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': ['templates'],
+        'DIRS': [BASE_DIR / 'templates'],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -119,18 +119,25 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
+DEBUG = False
+
+ALLOWED_HOSTS = ['bimemasajed.com', 'www.bimemasajed.com']
+
 STATIC_URL = '/static/'
-#STATICFILES_DIRS = [
-    #BASE_DIR / "static",
-#]
-STATIC_ROOT = BASE_DIR / "staticfiles"
+STATICFILES_DIRS = [
+    BASE_DIR / 'bimemasajed1' / 'static',
+]
+STATIC_ROOT = '/home/bimemasa/public_html/static'
+MEDIA_ROOT = '/home/bimemasa/public_html/media'
+
+MEDIA_URL = '/media/'
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-INSURANCE_API_URL = "http://127.0.0.1:8800/api/insurance/"
+INSURANCE_API_URL = "https://bimemasajed.com/api/insurance/"
 INSURANCE_API_TIMEOUT = 30
 
 # ==============================================================================
@@ -151,7 +158,4 @@ SESSION_COOKIE_AGE = 86400  # 24 ساعت
 # کنترل حجم آپلود فایل جهت مقابله با حملات DoS
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # 10 MB
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # 10 MB
-
-# کلید مخفی و هاست‌های مجاز
-ALLOWED_HOSTS = ['*']
 
