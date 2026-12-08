@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createDjangoAdminPreviewRouter } from './server/djangoAdminPreview.ts';
 
 dotenv.config();
 
@@ -1240,6 +1241,15 @@ app.post('/api/chat', async (req, res) => {
 });
 
 async function startServer() {
+  app.use(
+    createDjangoAdminPreviewRouter({
+      db,
+      signingKey: SESSION_SIGNING_KEY,
+      hashPassword,
+      verifyPassword,
+    })
+  );
+
   const vite = await createViteServer({
     server: { middlewareMode: true },
     appType: 'spa',

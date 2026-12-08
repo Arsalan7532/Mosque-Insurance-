@@ -25,7 +25,7 @@ export const DJANGO_PATHS = {
   myinsurance: '/insurance/myinsurance/',
   requestEndorsement: '/insurance/request-endorsement/',
   pay: '/pay/',
-  admin: '/admin/',
+  admin: '/Admin/',
   documents: '/insurance/documents/',
   tracking: '/insurance/tracking/',
   notifications: '/notifications/',
@@ -86,7 +86,12 @@ export function parseCurrentRoute(): RouteState {
     view = 'coverage';
   } else if (path.startsWith('/pay/')) {
     view = 'payment';
-  } else if (path.startsWith('/admin/')) {
+  } else if (
+    path === '/Admin' ||
+    path.startsWith('/Admin/') ||
+    path === '/admin' ||
+    path.startsWith('/admin/')
+  ) {
     view = 'admin';
   } else if (path.startsWith('/notifications/')) {
     view = 'notifications';
@@ -124,8 +129,13 @@ export function navigateTo(
 
   const finalUrl = url.pathname + url.search;
 
-  // Always let Django handle native /admin/ via full page navigation
-  if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) {
+  // Always let Django handle native /Admin/ via full page navigation
+  if (
+    url.pathname === '/Admin' ||
+    url.pathname.startsWith('/Admin/') ||
+    url.pathname === '/admin' ||
+    url.pathname.startsWith('/admin/')
+  ) {
     window.location.assign(finalUrl);
     return;
   }

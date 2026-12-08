@@ -9,7 +9,10 @@ class ReactSPAMiddleware:
 
         # مسیرهای اختصاصی بک‌اند، پنل ادمین، فایل‌های استاتیک و مدیا دست‌نخورده به جنگو می‌روند
         if (
-            path.startswith('/admin/')
+            path == '/Admin'
+            or path.startswith('/Admin/')
+            or path == '/admin'
+            or path.startswith('/admin/')
             or path.startswith('/api/')
             or path.startswith('/static/')
             or path.startswith('/assets/')
