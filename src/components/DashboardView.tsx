@@ -17,14 +17,16 @@ import {
 } from 'lucide-react';
 import { toPersianDigits, formatToman } from '../utils/calculator';
 import { formatToJalali } from '../utils/persianDate';
-import { NewMosqueModal } from './NewMosqueModal';
 
 interface DashboardViewProps {
   onOpenCertificate: (requestId: string) => void;
   onOpenNewMosque?: () => void;
 }
 
-export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenCertificate }) => {
+export const DashboardView: React.FC<DashboardViewProps> = ({
+  onOpenCertificate,
+  onOpenNewMosque,
+}) => {
   const {
     currentMosque,
     selectedMosqueId,
@@ -35,10 +37,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenCertificate 
     hasActivePolicy,
     getActivePolicy,
     setActiveView,
+    startNewMosque,
     notifications,
   } = usePortal();
-
-  const [showNewMosqueModal, setShowNewMosqueModal] = useState(false);
 
   const isCurrentActive = hasActivePolicy(selectedMosqueId);
   const activePolicy = getActivePolicy(selectedMosqueId);
@@ -99,11 +100,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenCertificate 
                 {statusMeta.label}
               </span>
               <span className="text-xs text-slate-500">
-                تاریخ ثبت: {currentMosque?.create_date || '۱۴۰۳/۰۷/۱۵'}
+                تاریخ ثبت: {currentMosque?.create_date || 'ثبت نشده'}
               </span>
             </div>
             <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-              {currentMosque?.mosque_name || 'مسجد انتخاب شده'}
+              {currentMosque?.mosque_name || 'مسجدی ثبت نشده'}
             </h1>
             <p className="text-xs md:text-sm text-slate-600">
               {currentMosque?.mosque_address || 'آدرس ثبت نشده است'}
@@ -157,7 +158,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenCertificate 
             )}
 
             <button
-              onClick={() => setShowNewMosqueModal(true)}
+              onClick={onOpenNewMosque || startNewMosque}
               className="flex items-center gap-1.5 px-4 py-2.5 border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-sm font-medium transition-colors"
             >
               <Plus className="w-4 h-4 text-emerald-800" />
@@ -443,12 +444,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ onOpenCertificate 
           </div>
         </div>
       </div>
-
-      {/* New Mosque Modal */}
-      <NewMosqueModal
-        isOpen={showNewMosqueModal}
-        onClose={() => setShowNewMosqueModal(false)}
-      />
     </div>
   );
 };

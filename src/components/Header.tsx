@@ -97,7 +97,7 @@ export const Header: React.FC<HeaderProps> = ({
                   title="تغییر مسجد انتخابی"
                 >
                   <span className="text-emerald-900 font-bold truncate">
-                    {selectedMosque?.mosque_name || 'انتخاب مسجد'}
+                    {selectedMosque?.mosque_name || 'مسجدی ثبت نشده'}
                   </span>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 </button>

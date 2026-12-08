@@ -20,6 +20,7 @@ export const DJANGO_PATHS = {
   personform: '/account/personform/',
   buildform: '/account/buildform/',
   boardform: '/account/boardform/',
+  questionform: '/account/questionform/',
   insurance: '/insurance/',
   myinsurance: '/insurance/myinsurance/',
   requestEndorsement: '/insurance/request-endorsement/',
@@ -47,6 +48,7 @@ export function parseCurrentRoute(): RouteState {
   const isEdit = params.get('edit') === 'true';
   const isNew = params.get('new') === 'true';
   const isEndorsement = params.get('endorsement') === 'true';
+  const stepParam = params.get('step');
 
   let view = 'dashboard';
   let step = 1;
@@ -57,9 +59,12 @@ export function parseCurrentRoute(): RouteState {
     view = 'auth_login';
   } else if (path === '/account/logout/') {
     view = 'auth_logout';
+  } else if (path.startsWith('/account/questionform/')) {
+    view = 'forms';
+    step = 5;
   } else if (path.startsWith('/account/mainform/')) {
     view = 'forms';
-    step = 1;
+    step = stepParam === '5' ? 5 : 1;
   } else if (path.startsWith('/account/personform/')) {
     view = 'forms';
     step = 2;
@@ -118,6 +123,13 @@ export function navigateTo(
   }
 
   const finalUrl = url.pathname + url.search;
+
+  // Always let Django handle native /admin/ via full page navigation
+  if (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) {
+    window.location.assign(finalUrl);
+    return;
+  }
+
   if (replace) {
     window.history.replaceState({}, '', finalUrl);
   } else {

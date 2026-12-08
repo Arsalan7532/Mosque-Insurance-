@@ -15,16 +15,15 @@ import {
   EndorsementType,
 } from '../types/insurance';
 import { calculateBasePrice, calculateCoverages } from '../utils/calculator';
-import { getTodayJalali, calculateExpiryDate } from '../utils/persianDate';
+import { getTodayJalali } from '../utils/persianDate';
 import { parseCurrentRoute, navigateTo, DJANGO_PATHS } from '../utils/router';
-
-const STORAGE_KEY = 'mosque_insurance_portal_v3';
+import { apiFetch, ensureCsrfToken, setCsrfToken, setAuthToken } from '../utils/api';
 
 interface PortalContextType {
   currentUser: UserProfile | null;
   setCurrentUser: (user: UserProfile | null) => void;
   logout: () => void;
-  
+
   // URL Routing
   currentPath: string;
   activeView: string;
@@ -32,38 +31,45 @@ interface PortalContextType {
   activeFormStep: number;
   setActiveFormStep: (step: number) => void;
   navigate: (path: string, params?: Record<string, string | number | boolean | undefined>, replace?: boolean) => void;
-  
+
   // Mosque Management
   mosques: MosqueRegistration[];
   selectedMosqueId: string;
   setSelectedMosqueId: (id: string) => void;
   currentMosque: MosqueRegistration | undefined;
-  
+  isCreatingNewMosque: boolean;
+  setIsCreatingNewMosque: (val: boolean) => void;
+  startNewMosque: () => void;
+
   // Sub-data for current mosque
   persons: Record<string, PersonInfo[]>;
   buildings: Record<string, BuildingInformation>;
   trustees: Record<string, TrusteesBoard>;
   questionnaires: Record<string, MosqueQuestionnaire>;
   coverages: Record<string, InsuranceCoverage>;
-  
+
   // Requests & Policies
   requests: InsuranceRequest[];
   currentRequest: InsuranceRequest | undefined;
-  
+
   // Actions
   createMosque: (data: Omit<MosqueRegistration, 'id'>) => Promise<string>;
-  saveMosque: (data: Partial<MosqueRegistration>) => Promise<void>;
-  savePersons: (mosqueId: string, persons: PersonInfo[]) => Promise<void>;
-  saveBuilding: (mosqueId: string, building: BuildingInformation) => Promise<void>;
-  saveTrustees: (mosqueId: string, trustees: TrusteesBoard) => Promise<void>;
-  saveQuestionnaire: (mosqueId: string, q: MosqueQuestionnaire) => Promise<void>;
-  saveCoverage: (mosqueId: string, coverage: InsuranceCoverage) => Promise<void>;
-  
-  submitInsuranceRequest: (mosqueId: string) => Promise<string>;
+  saveMosque: (data: Partial<MosqueRegistration>, mosqueIdOverride?: string) => Promise<boolean>;
+  savePersons: (mosqueId: string, persons: PersonInfo[]) => Promise<boolean>;
+  saveBuilding: (mosqueId: string, building: BuildingInformation) => Promise<boolean>;
+  saveTrustees: (mosqueId: string, trustees: TrusteesBoard) => Promise<boolean>;
+  saveQuestionnaire: (mosqueId: string, q: MosqueQuestionnaire) => Promise<boolean>;
+  saveCoverage: (
+    mosqueId: string,
+    coverage: InsuranceCoverage,
+    submitRequest?: boolean
+  ) => Promise<{ ok: boolean; insuranceId?: string }>;
+
+  submitInsuranceRequest: (mosqueId: string, coverageOverride?: InsuranceCoverage) => Promise<string>;
   uploadDocument: (requestId: string, doc: Omit<InsuranceDocument, 'id' | 'uploadedAt' | 'status'>) => void;
   deleteDocument: (requestId: string, docId: string) => void;
   verifyDocument: (requestId: string, docId: string, status: 'verified' | 'rejected', reason?: string) => void;
-  
+
   updateRequestStatus: (requestId: string, status: RequestStatus, comment?: string) => void;
   processPayment: (requestId: string, paymentData: { cardMask: string; bankName: string }) => Promise<boolean>;
   requestEndorsement: (
@@ -84,7 +90,7 @@ interface PortalContextType {
     endorsementId: string,
     paymentData?: { cardMask?: string; bankName?: string }
   ) => Promise<boolean>;
-  
+
   // Notifications
   notifications: NotificationItem[];
   unreadNotificationCount: number;
@@ -97,7 +103,7 @@ interface PortalContextType {
   ) => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
-  
+
   // Policy locks & conditions
   hasActivePolicy: (mosqueId: string) => boolean;
   getActivePolicy: (mosqueId: string) => InsuranceRequest | undefined;
@@ -114,50 +120,31 @@ interface PortalContextType {
 }
 
 const defaultBuilding: BuildingInformation = {
-  total_land_area: 850,
-  total_bulding_area: 600,
+  total_land_area: 500,
+  total_bulding_area: 400,
   user_type: 'مذهبی و عبادی',
   structure_type: 'اسکلت بتنی',
-  structure_age: 8,
-  structure_meterage: 600,
+  structure_age: 10,
+  structure_meterage: 400,
 };
 
 const defaultTrustees: TrusteesBoard = {
   number_TrusteesBoard: 5,
-  boss_fullname: 'حاج محمدحسین رضایی',
-  boss_nationalcode: '0058491234',
-  boss_phone: '09121234567',
-  boss_birthday: '۱۳۴۲/۰۵/۱۰',
-  secretary_fullname: 'علی‌اکبر محمدی',
-  secretary_nationalcode: '0069482711',
-  secretary_phone: '09129876543',
-  secretary_birthday: '۱۳۵۵/۰۹/۲۰',
+  boss_fullname: '',
+  boss_nationalcode: '',
+  boss_phone: '',
+  boss_birthday: '',
+  secretary_fullname: '',
+  secretary_nationalcode: '',
+  secretary_phone: '',
+  secretary_birthday: '',
 };
 
-const defaultPersons: PersonInfo[] = [
-  {
-    id: 'p1',
-    servan_number: 1,
-    fullname_servan: 'حسن کریمی',
-    person_role: 'خادم ثابت و امور اداری',
-    phone: '09351234567',
-    national_id: '0071239845',
-  },
-  {
-    id: 'p2',
-    servan_number: 2,
-    fullname_servan: 'سید جواد حسینی',
-    person_role: 'موذن و امور فنی و تأسیساتی',
-    phone: '09362345678',
-    national_id: '0089876543',
-  },
-];
-
 const defaultQuestionnaire: MosqueQuestionnaire = {
-  bimeHavades: true,
+  bimeHavades: false,
   dakhelRahn: false,
   dakhelVagozar: false,
-  kharejMalek: true,
+  kharejMalek: false,
   fireExtinguishers: true,
   emergencyExit: true,
 };
@@ -168,7 +155,7 @@ const defaultCoverage: InsuranceCoverage = {
   jange_az_sanavi: false,
   masouliat_ashkhas_sevom: true,
   tedad_diyat: true,
-  masouliat_mojri: true,
+  masouliat_mojri: false,
   tabareh_66: true,
   tabareh_66_person: 500_000_000,
   tabareh_66_total: 2_000_000_000,
@@ -188,34 +175,40 @@ const defaultCoverage: InsuranceCoverage = {
 const PortalContext = createContext<PortalContextType | undefined>(undefined);
 
 export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Current logged in user (isolated per user)
+  // Current logged in user (hydrated from localStorage and verified with backend session)
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(() => {
     const saved = localStorage.getItem('mosque_current_user');
     if (saved) {
       try {
         return JSON.parse(saved);
-      } catch (e) {
-        // ignore
+      } catch {
+        localStorage.removeItem('mosque_current_user');
       }
     }
-    // Default initial user
-    return {
-      id: '10',
-      username: 'admin',
-      fullName: 'مدیریت و کارشناس ارشد اوقاف',
-      phone: '09121234567',
-      email: 'admin2@gmail.com',
-      role: 'auditor',
-    };
+    return null;
   });
 
   // URL State
   const [routeState, setRouteState] = useState(() => parseCurrentRoute());
   const [activeView, setActiveViewRaw] = useState<string>(routeState.view);
   const [activeFormStep, setActiveFormStep] = useState<number>(routeState.step || 1);
-  const [selectedMosqueId, setSelectedMosqueId] = useState<string>(routeState.mosqueId || '');
+  const [selectedMosqueId, setSelectedMosqueIdRaw] = useState<string>(routeState.mosqueId || '');
+  const [isCreatingNewMosque, setIsCreatingNewMosque] = useState<boolean>(false);
   const [isMenuOpen, setIsMenuOpen] = useState<boolean>(false);
-  const [flashMessage, setFlashMessage] = useState<{ type: 'warning' | 'error' | 'success' | 'info'; text: string } | null>(null);
+  const [flashMessage, setFlashMessage] = useState<{
+    type: 'warning' | 'error' | 'success' | 'info';
+    text: string;
+  } | null>(null);
+
+  const setSelectedMosqueId = useCallback((id: string) => {
+    setIsCreatingNewMosque(false);
+    setSelectedMosqueIdRaw(id);
+  }, []);
+
+  // Pre-warm CSRF token on initial load
+  useEffect(() => {
+    ensureCsrfToken().catch(() => {});
+  }, []);
 
   // Sync route on popstate
   useEffect(() => {
@@ -224,7 +217,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setRouteState(parsed);
       setActiveViewRaw(parsed.view);
       if (parsed.step) setActiveFormStep(parsed.step);
-      if (parsed.mosqueId) setSelectedMosqueId(parsed.mosqueId);
+      if (parsed.mosqueId) {
+        setIsCreatingNewMosque(false);
+        setSelectedMosqueIdRaw(parsed.mosqueId);
+      }
     };
 
     window.addEventListener('popstate', onPopState);
@@ -238,24 +234,40 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setRouteState(parsed);
       setActiveViewRaw(parsed.view);
       if (parsed.step) setActiveFormStep(parsed.step);
-      if (parsed.mosqueId) setSelectedMosqueId(parsed.mosqueId);
+      if (parsed.mosqueId) {
+        setIsCreatingNewMosque(false);
+        setSelectedMosqueIdRaw(parsed.mosqueId);
+      }
     },
     []
   );
 
+  const startNewMosque = useCallback(() => {
+    setIsCreatingNewMosque(true);
+    setActiveFormStep(1);
+    navigate(DJANGO_PATHS.mainform);
+  }, [navigate]);
+
   const setActiveView = useCallback(
     (view: string) => {
       setActiveViewRaw(view);
+      const mosqueParam = selectedMosqueId ? { mosque_id: selectedMosqueId } : undefined;
       if (view === 'dashboard') navigate(DJANGO_PATHS.home);
       else if (view === 'forms') {
-        const stepPaths = ['/account/mainform/', '/account/personform/', '/account/buildform/', '/account/boardform/'];
+        const stepPaths = [
+          DJANGO_PATHS.mainform,
+          DJANGO_PATHS.personform,
+          DJANGO_PATHS.buildform,
+          DJANGO_PATHS.boardform,
+          DJANGO_PATHS.questionform,
+        ];
         const targetPath = stepPaths[activeFormStep - 1] || DJANGO_PATHS.mainform;
-        navigate(targetPath, { mosque_id: selectedMosqueId });
-      } else if (view === 'coverage') navigate(DJANGO_PATHS.insurance, { mosque_id: selectedMosqueId });
+        navigate(targetPath, mosqueParam);
+      } else if (view === 'coverage') navigate(DJANGO_PATHS.insurance, mosqueParam);
       else if (view === 'policies') navigate(DJANGO_PATHS.myinsurance);
-      else if (view === 'documents') navigate(DJANGO_PATHS.documents, { mosque_id: selectedMosqueId });
-      else if (view === 'tracking') navigate(DJANGO_PATHS.tracking, { mosque_id: selectedMosqueId });
-      else if (view === 'payment') navigate(DJANGO_PATHS.pay, { mosque_id: selectedMosqueId });
+      else if (view === 'documents') navigate(DJANGO_PATHS.documents, mosqueParam);
+      else if (view === 'tracking') navigate(DJANGO_PATHS.tracking, mosqueParam);
+      else if (view === 'payment') navigate(DJANGO_PATHS.pay, mosqueParam);
       else if (view === 'admin') navigate(DJANGO_PATHS.admin);
       else if (view === 'notifications') navigate(DJANGO_PATHS.notifications);
     },
@@ -274,85 +286,111 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [requests, setRequests] = useState<InsuranceRequest[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
 
-  // Load User Data from Backend API / SQLite
-  const loadUserData = useCallback(async (user: UserProfile) => {
+  const showFlash = useCallback((type: 'warning' | 'error' | 'success' | 'info', text: string) => {
+    setFlashMessage({ type, text });
+    setTimeout(() => {
+      setFlashMessage((prev) => (prev?.text === text ? null : prev));
+    }, 4500);
+  }, []);
+
+  // Load User Data from Backend API / SQLite using active server session
+  const loadUserData = useCallback(async () => {
     try {
-      const res = await fetch(`/api/user-data/?userId=${user.id}&username=${user.username}`);
+      const res = await apiFetch('/api/user-data/');
+      if (res.status === 401 || res.status === 403) {
+        localStorage.removeItem('mosque_current_user');
+        setAuthToken(null);
+        setCurrentUser(null);
+        return;
+      }
       if (!res.ok) return;
       const data = await res.json();
 
-      if (data.mosques && data.mosques.length > 0) {
+      if (data.user) {
+        localStorage.setItem('mosque_current_user', JSON.stringify(data.user));
+        setCurrentUser((prev) =>
+          prev && prev.id === data.user.id && prev.username === data.user.username ? prev : data.user
+        );
+      }
+
+      if (Array.isArray(data.mosques) && data.mosques.length > 0) {
         setMosques(data.mosques);
-        setSelectedMosqueId((prev) => {
-          if (prev && data.mosques.some((m: any) => m.id === prev)) return prev;
+        setSelectedMosqueIdRaw((prev) => {
+          if (prev && data.mosques.some((m: MosqueRegistration) => m.id === prev)) return prev;
           return data.mosques[0].id;
         });
       } else {
-        // If brand new user with no mosques yet
         setMosques([]);
+        setSelectedMosqueIdRaw('');
       }
 
-      if (data.persons) setPersons(data.persons);
-      if (data.buildings) setBuildings(data.buildings);
-      if (data.trustees) setTrustees(data.trustees);
-      if (data.questionnaires) setQuestionnaires(data.questionnaires);
-      if (data.coverages) setCoverages(data.coverages);
+      setPersons(data.persons || {});
+      setBuildings(data.buildings || {});
+      setTrustees(data.trustees || {});
+      setQuestionnaires(data.questionnaires || {});
+      setCoverages(data.coverages || {});
 
-      // Transform raw insurances into rich InsuranceRequest array
       if (data.rawInsurances && Array.isArray(data.rawInsurances)) {
         const mappedReqs: InsuranceRequest[] = data.rawInsurances.map((ins: any) => {
-          const mId = String(ins.cov_mosque_id || (data.mosques[0] ? data.mosques[0].id : '1'));
-          const targetMosque = data.mosques.find((m: any) => m.id === mId) || {
+          const mId = String(ins.cov_mosque_id || (data.mosques?.[0] ? data.mosques[0].id : ''));
+          const targetMosque = data.mosques?.find((m: any) => m.id === mId) || {
             id: mId,
-            mosque_name: 'مسجد ثبت شده',
-            mosque_id: '1000',
-            mosque_Capacity: 300,
-            mosque_postalcode: '1111111111',
-            mosque_address: 'تهران',
-            mosque_phone: '021000000',
-            created_phone: '09120000000',
+            mosque_name: 'مسجدی ثبت نشده',
+            mosque_id: '',
+            mosque_Capacity: 0,
+            mosque_postalcode: '',
+            mosque_address: '',
+            mosque_phone: '',
+            created_phone: '',
             province: 'تهران',
             city: 'تهران',
-            create_date: '۱۴۰۳/۰۴/۱۲',
+            create_date: getTodayJalali(),
           };
+
+          const bldg = data.buildings?.[mId] || defaultBuilding;
+          const cov = data.coverages?.[mId] || defaultCoverage;
+          const basePrice = calculateBasePrice(bldg);
+          const { details, coverageTotal, finalTotal } = calculateCoverages(basePrice, cov);
 
           return {
             id: `req-${ins.id}`,
-            trackingCode: `MQ-1403-${ins.id + 1000}`,
+            trackingCode: ins.tracking_code || `MQ-1403-${Number(ins.id) + 1000}`,
             userId: String(ins.signup_id),
             mosqueId: mId,
-            status: ins.status as RequestStatus,
+            status: (ins.status || 'pending_review') as RequestStatus,
             statusHistory: [
               {
-                status: ins.status,
+                status: ins.status || 'pending_review',
                 title: ins.status === 'issued' ? 'بیمه‌نامه رسمی فعال' : 'درخواست ثبت شده در سامانه',
-                timestamp: '۱۴۰۳/۰۴/۱۲',
+                timestamp: ins.created_at ? String(ins.created_at).split('T')[0] : getTodayJalali(),
                 comment: 'پرونده ثبت شده در سامانه جامع مساجد',
                 author: 'سیستم ثبت مرکزی',
               },
             ],
             mosque: targetMosque,
-            persons: data.persons[mId] || defaultPersons,
-            building: data.buildings[mId] || defaultBuilding,
-            trustees: data.trustees[mId] || defaultTrustees,
-            questionnaire: data.questionnaires[mId] || defaultQuestionnaire,
-            coverage: data.coverages[mId] || defaultCoverage,
-            basePrice: 2000000,
-            coverageDetails: {},
-            coverageTotal: 3795000,
-            finalTotal: ins.premium_quote || 5795000,
+            persons: data.persons?.[mId] || [],
+            building: bldg,
+            trustees: data.trustees?.[mId] || defaultTrustees,
+            questionnaire: data.questionnaires?.[mId] || defaultQuestionnaire,
+            coverage: cov,
+            basePrice,
+            coverageDetails: details,
+            coverageTotal,
+            finalTotal: Number(ins.premium_quote) || finalTotal,
             documents: [],
-            createdAt: '۱۴۰۳/۰۴/۱۲',
-            updatedAt: '۱۴۰۳/۰۴/۱۲',
+            createdAt: ins.created_at ? String(ins.created_at).split('T')[0] : getTodayJalali(),
+            updatedAt: ins.created_at ? String(ins.created_at).split('T')[0] : getTodayJalali(),
             policyNumber: ins.policy_number || (ins.status === 'issued' ? `۱۲/۱۴۰۳/${ins.id}8421` : undefined),
-            policyIssueDate: ins.issued_at ? ins.issued_at.split('T')[0] : '۱۴۰۳/۰۴/۱۲',
-            policyExpiryDate: ins.valid_until ? ins.valid_until.split('T')[0] : '۱۴۰۴/۰۴/۱۲',
+            policyIssueDate: ins.issued_at ? String(ins.issued_at).split('T')[0] : undefined,
+            policyExpiryDate: ins.valid_until ? String(ins.valid_until).split('T')[0] : undefined,
             policyFileUrl: ins.policy_image || undefined,
             policyFileName: ins.policy_file_name || (ins.policy_image ? 'بیمه‌نامه-رسمی-مسجد.pdf' : undefined),
           };
         });
 
         setRequests(mappedReqs);
+      } else {
+        setRequests([]);
       }
     } catch (e) {
       console.error('Error loading user data from backend:', e);
@@ -360,10 +398,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   useEffect(() => {
-    if (currentUser) {
-      loadUserData(currentUser);
-    }
-  }, [currentUser, loadUserData]);
+    loadUserData();
+  }, [currentUser?.id, loadUserData]);
 
   const currentMosque = mosques.find((m) => m.id === selectedMosqueId) || mosques[0];
   const currentRequest = requests.find((r) => r.mosqueId === selectedMosqueId) || requests[0];
@@ -372,16 +408,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const hasActivePolicy = useCallback(
     (mosqueId: string): boolean => {
-      // فقط بیمه‌نامه‌هایی که تایید صدور خورده‌اند (status === 'issued') معتبر و فعال هستند
-      return requests.some(
-        (r) => r.mosqueId === mosqueId && r.status === 'issued'
-      );
+      if (!mosqueId) return false;
+      return requests.some((r) => r.mosqueId === mosqueId && r.status === 'issued');
     },
     [requests]
   );
 
   const getActivePolicy = useCallback(
     (mosqueId: string): InsuranceRequest | undefined => {
+      if (!mosqueId) return undefined;
       return (
         requests.find((r) => r.mosqueId === mosqueId && r.status === 'issued') ||
         requests.find((r) => r.mosqueId === mosqueId && (r.status === 'issuing' || r.status === 'paid'))
@@ -390,193 +425,290 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [requests]
   );
 
-  const logout = () => {
+  const logout = async () => {
+    try {
+      await apiFetch('/account/logout/', { method: 'POST' });
+    } catch {
+      // ignore network error during logout
+    }
     localStorage.removeItem('mosque_current_user');
     localStorage.removeItem('mosque_admin_auth');
+    setAuthToken(null);
+    setCsrfToken(null);
     setCurrentUser(null);
+    setMosques([]);
+    setPersons({});
+    setBuildings({});
+    setTrustees({});
+    setQuestionnaires({});
+    setCoverages({});
+    setRequests([]);
+    setSelectedMosqueIdRaw('');
+    setIsCreatingNewMosque(false);
     navigate(DJANGO_PATHS.login);
   };
 
   const createMosque = async (data: Omit<MosqueRegistration, 'id'>): Promise<string> => {
-    if (!currentUser) return '';
+    if (!currentUser) {
+      showFlash('error', 'ابتدا وارد حساب کاربری خود شوید');
+      return '';
+    }
 
     try {
-      const res = await fetch('/account/mainform/', {
+      const res = await apiFetch('/account/mainform/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userId: currentUser.id,
-          ...data,
-        }),
+        body: JSON.stringify(data),
       });
-      const result = await res.json();
-      const newId = result.mosqueId || `m-${Date.now()}`;
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || !result.success || !result.mosqueId) {
+        showFlash('error', result.error || 'خطا در ثبت اطلاعات مسجد در پایگاه داده');
+        return '';
+      }
 
+      const newId = String(result.mosqueId);
       const newMosque: MosqueRegistration = {
         ...data,
-        id: String(newId),
+        id: newId,
         create_date: data.create_date || getTodayJalali(),
-        mosque_id: data.mosque_id || String(Math.floor(100000 + Math.random() * 900000)),
+        mosque_id: result.mosque_id ? String(result.mosque_id) : data.mosque_id,
       };
 
-      setMosques((prev) => [newMosque, ...prev]);
-      setSelectedMosqueId(String(newId));
+      setIsCreatingNewMosque(false);
+      setMosques((prev) => [newMosque, ...prev.filter((m) => m.id !== newId)]);
+      setSelectedMosqueIdRaw(newId);
 
-      setBuildings((prev) => ({
-        ...prev,
-        [newId]: { ...defaultBuilding },
-      }));
+      setBuildings((prev) => (prev[newId] ? prev : { ...prev, [newId]: { ...defaultBuilding } }));
+      setTrustees((prev) =>
+        prev[newId]
+          ? prev
+          : {
+              ...prev,
+              [newId]: {
+                ...defaultTrustees,
+                boss_phone: data.created_phone || currentUser.phone,
+              },
+            }
+      );
+      setPersons((prev) => (prev[newId] ? prev : { ...prev, [newId]: [] }));
+      setQuestionnaires((prev) => (prev[newId] ? prev : { ...prev, [newId]: { ...defaultQuestionnaire } }));
+      setCoverages((prev) => (prev[newId] ? prev : { ...prev, [newId]: { ...defaultCoverage } }));
 
-      setTrustees((prev) => ({
-        ...prev,
-        [newId]: {
-          ...defaultTrustees,
-          boss_phone: data.created_phone || currentUser.phone,
-        },
-      }));
-
-      setPersons((prev) => ({ ...prev, [newId]: [] }));
-      setQuestionnaires((prev) => ({ ...prev, [newId]: { ...defaultQuestionnaire } }));
-      setCoverages((prev) => ({ ...prev, [newId]: { ...defaultCoverage } }));
-
-      navigate(DJANGO_PATHS.mainform, { mosque_id: newId });
-      return String(newId);
+      showFlash('success', 'اطلاعات مسجد با موفقیت در پایگاه داده ثبت شد');
+      return newId;
     } catch (e) {
       console.error('Failed to create mosque on server:', e);
+      showFlash('error', 'خطا در ارتباط با سرور هنگام ثبت مسجد');
       return '';
     }
   };
 
-  const showFlash = useCallback((type: 'warning' | 'error' | 'success' | 'info', text: string) => {
-    setFlashMessage({ type, text });
-    setTimeout(() => {
-      setFlashMessage((prev) => (prev?.text === text ? null : prev));
-    }, 4500);
-  }, []);
-
-  const saveMosque = async (data: Partial<MosqueRegistration>) => {
-    if (!currentUser || !selectedMosqueId) return;
-
-    setMosques((prev) =>
-      prev.map((m) => (m.id === selectedMosqueId ? { ...m, ...data } : m))
-    );
+  const saveMosque = async (
+    data: Partial<MosqueRegistration>,
+    mosqueIdOverride?: string
+  ): Promise<boolean> => {
+    const targetId = mosqueIdOverride || selectedMosqueId;
+    if (!currentUser || !targetId) {
+      showFlash('error', 'ابتدا مشخصات مسجد جدید را ثبت نمایید');
+      return false;
+    }
 
     try {
-      const res = await fetch('/account/mainform/', {
+      const res = await apiFetch('/account/mainform/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: currentUser.id,
-          mosqueId: selectedMosqueId,
+          mosqueId: targetId,
           ...data,
         }),
       });
-      if (res.ok) {
-        showFlash('success', 'مشخصات مسجد با موفقیت در سامانه ذخیره شد ✅');
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || !result.success) {
+        showFlash('error', result.error || 'خطا در ذخیره‌سازی اطلاعات مسجد در پایگاه داده');
+        return false;
       }
+
+      setMosques((prev) =>
+        prev.map((m) => (m.id === targetId ? { ...m, ...data } : m))
+      );
+      showFlash('success', 'مشخصات مسجد با موفقیت در پایگاه داده ذخیره شد');
+      return true;
     } catch (e) {
       console.error('Save mosque error:', e);
       showFlash('error', 'خطا در ذخیره‌سازی اطلاعات مسجد در سامانه');
+      return false;
     }
   };
 
-  const savePersons = async (mosqueId: string, pList: PersonInfo[]) => {
-    setPersons((prev) => ({ ...prev, [mosqueId]: pList }));
+  const savePersons = async (mosqueId: string, pList: PersonInfo[]): Promise<boolean> => {
+    if (!mosqueId) {
+      showFlash('error', 'ابتدا اطلاعات مسجد را ثبت نمایید');
+      return false;
+    }
     try {
-      const res = await fetch('/account/personform/', {
+      const res = await apiFetch('/account/personform/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mosqueId, persons: pList }),
       });
-      if (res.ok) {
-        showFlash('success', 'مشخصات خادمین در سامانه به‌روزرسانی شد ✅');
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || !result.success) {
+        showFlash('error', result.error || 'خطا در ذخیره مشخصات خادمین در پایگاه داده');
+        return false;
       }
+      setPersons((prev) => ({ ...prev, [mosqueId]: pList }));
+      showFlash('success', 'مشخصات خادمین با موفقیت در پایگاه داده ذخیره شد');
+      return true;
     } catch (e) {
       console.error('Save person error:', e);
       showFlash('error', 'خطا در ذخیره مشخصات خادمین در سامانه');
+      return false;
     }
   };
 
-  const saveBuilding = async (mosqueId: string, bData: BuildingInformation) => {
-    setBuildings((prev) => ({ ...prev, [mosqueId]: bData }));
+  const saveBuilding = async (mosqueId: string, bData: BuildingInformation): Promise<boolean> => {
+    if (!mosqueId) {
+      showFlash('error', 'ابتدا اطلاعات مسجد را ثبت نمایید');
+      return false;
+    }
     try {
-      const res = await fetch('/account/buildform/', {
+      const res = await apiFetch('/account/buildform/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mosqueId, ...bData }),
       });
-      if (res.ok) {
-        showFlash('success', 'اطلاعات ساختمان و سازه مسجد در سامانه ذخیره شد ✅');
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || !result.success) {
+        showFlash('error', result.error || 'خطا در ذخیره اطلاعات ساختمان در پایگاه داده');
+        return false;
       }
+      setBuildings((prev) => ({ ...prev, [mosqueId]: bData }));
+      showFlash('success', 'اطلاعات ساختمان و سازه مسجد در پایگاه داده ذخیره شد');
+      return true;
     } catch (e) {
       console.error('Save building error:', e);
       showFlash('error', 'خطا در ذخیره مشخصات ساختمان در سامانه');
+      return false;
     }
   };
 
-  const saveTrustees = async (mosqueId: string, tData: TrusteesBoard) => {
-    setTrustees((prev) => ({ ...prev, [mosqueId]: tData }));
+  const saveTrustees = async (mosqueId: string, tData: TrusteesBoard): Promise<boolean> => {
+    if (!mosqueId) {
+      showFlash('error', 'ابتدا اطلاعات مسجد را ثبت نمایید');
+      return false;
+    }
     try {
-      const res = await fetch('/account/boardform/', {
+      const res = await apiFetch('/account/boardform/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mosqueId, ...tData }),
       });
-      if (res.ok) {
-        showFlash('success', 'اطلاعات هیأت امنای مسجد در سامانه ثبت گردید ✅');
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || !result.success) {
+        showFlash('error', result.error || 'خطا در ذخیره اطلاعات هیأت امنا در پایگاه داده');
+        return false;
       }
+      setTrustees((prev) => ({ ...prev, [mosqueId]: tData }));
+      showFlash('success', 'اطلاعات هیأت امنای مسجد در پایگاه داده ثبت گردید');
+      return true;
     } catch (e) {
       console.error('Save trustees error:', e);
       showFlash('error', 'خطا در ذخیره هیأت امنا در سامانه');
+      return false;
     }
   };
 
-  const saveQuestionnaire = async (mosqueId: string, qData: MosqueQuestionnaire) => {
-    setQuestionnaires((prev) => ({ ...prev, [mosqueId]: qData }));
-    showFlash('success', 'پرسشنامه ایمنی مسجد با موفقیت ثبت شد ✅');
+  const saveQuestionnaire = async (mosqueId: string, qData: MosqueQuestionnaire): Promise<boolean> => {
+    if (!mosqueId) {
+      showFlash('error', 'ابتدا اطلاعات مسجد را ثبت نمایید');
+      return false;
+    }
+    try {
+      const res = await apiFetch('/account/questionform/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mosqueId, ...qData }),
+      });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || !result.success) {
+        showFlash('error', result.error || 'خطا در ثبت پرسشنامه ایمنی در پایگاه داده');
+        return false;
+      }
+      setQuestionnaires((prev) => ({ ...prev, [mosqueId]: qData }));
+      showFlash('success', 'پرسشنامه ایمنی مسجد با موفقیت در پایگاه داده ثبت شد');
+      return true;
+    } catch (e) {
+      console.error('Save questionnaire error:', e);
+      showFlash('error', 'خطا در ذخیره پرسشنامه ایمنی در سامانه');
+      return false;
+    }
   };
 
-  const saveCoverage = async (mosqueId: string, cData: InsuranceCoverage) => {
+  const saveCoverage = async (
+    mosqueId: string,
+    cData: InsuranceCoverage,
+    submitRequest = false
+  ): Promise<{ ok: boolean; insuranceId?: string }> => {
+    if (!currentUser || !mosqueId) return { ok: false };
+
     setCoverages((prev) => ({ ...prev, [mosqueId]: cData }));
-    if (!currentUser) return;
 
     try {
-      const res = await fetch('/insurance/', {
+      const res = await apiFetch('/insurance/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          userId: currentUser.id,
           mosqueId,
           coverage: cData,
           isEndorsement: hasActivePolicy(mosqueId),
+          submitRequest,
         }),
       });
-      if (res.ok) {
-        showFlash('success', 'تعهدات و محاسبات بیمه با فرمول مصوب در سامانه ذخیره شد ✅');
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || !result.success) {
+        showFlash('error', result.error || 'خطا در ثبت پوشش‌های بیمه در پایگاه داده');
+        return { ok: false };
       }
+
+      if (submitRequest) {
+        showFlash('success', 'تعهدات و محاسبات بیمه با فرمول مصوب در پایگاه داده ذخیره شد');
+      }
+      return {
+        ok: true,
+        insuranceId: result.insuranceId ? String(result.insuranceId) : undefined,
+      };
     } catch (e) {
       console.error('Save coverage error:', e);
       showFlash('error', 'خطا در ثبت پوشش‌های بیمه در سامانه');
+      return { ok: false };
     }
   };
 
-  const submitInsuranceRequest = async (mosqueId: string): Promise<string> => {
-    if (!currentUser) return '';
+  const submitInsuranceRequest = async (
+    mosqueId: string,
+    coverageOverride?: InsuranceCoverage
+  ): Promise<string> => {
+    if (!currentUser || !mosqueId) return '';
     const mosque = mosques.find((m) => m.id === mosqueId) || currentMosque;
     if (!mosque) return '';
 
     const bldg = buildings[mosqueId] || defaultBuilding;
-    const pList = persons[mosqueId] || defaultPersons;
+    const pList = persons[mosqueId] || [];
     const trst = trustees[mosqueId] || defaultTrustees;
     const qData = questionnaires[mosqueId] || defaultQuestionnaire;
-    const cov = coverages[mosqueId] || defaultCoverage;
+    const cov = coverageOverride || coverages[mosqueId] || defaultCoverage;
+
+    const saveRes = await saveCoverage(mosqueId, cov, true);
+    if (!saveRes.ok) return '';
 
     const basePrice = calculateBasePrice(bldg);
     const { details, coverageTotal, finalTotal } = calculateCoverages(basePrice, cov);
 
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000);
-    const trackingCode = `MQ-1403-${randomSuffix}`;
-    const newReqId = `req-${Date.now()}`;
+    const dbInsId = saveRes.insuranceId;
+    const trackingCode = dbInsId
+      ? `MQ-1403-${Number(dbInsId) + 1000}`
+      : `MQ-1403-${Math.floor(1000 + Math.random() * 9000)}`;
+    const newReqId = dbInsId ? `req-${dbInsId}` : `req-${Date.now()}`;
 
     const newRequest: InsuranceRequest = {
       id: newReqId,
@@ -645,7 +777,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     );
   };
 
-  const updateRequestStatus = (requestId: string, status: RequestStatus, comment?: string) => {
+  const updateRequestStatus = (requestId: string, status: RequestStatus) => {
     setRequests((prev) =>
       prev.map((r) => {
         if (r.id !== requestId) return r;
@@ -654,29 +786,39 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     );
   };
 
-  const processPayment = async (requestId: string, paymentData: { cardMask: string; bankName: string }): Promise<boolean> => {
+  const processPayment = async (
+    requestId: string,
+    paymentData: { cardMask: string; bankName: string }
+  ): Promise<boolean> => {
     const targetReq = requests.find((r) => r.id === requestId);
     if (!targetReq) return false;
 
     const serial = Math.floor(100000 + Math.random() * 900000);
     const refId = `SHAP-${Math.floor(1000000 + Math.random() * 9000000)}`;
     const authority = `A000000000000000000000000000${serial}`;
-    const policyNumber = `۱۲/۱۴۰۳/${serial}`;
     const today = getTodayJalali();
 
     try {
-      await fetch('/pay/', {
+      const res = await apiFetch('/pay/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           insuranceId: targetReq.id.replace('req-', ''),
+          mosqueId: targetReq.mosqueId,
           amount: targetReq.finalTotal,
           cardMask: paymentData.cardMask,
           bankName: paymentData.bankName,
         }),
       });
+      const result = await res.json().catch(() => ({}));
+      if (!res.ok || result.success === false) {
+        showFlash('error', result.error || 'خطا در ثبت تراکنش پرداخت در پایگاه داده');
+        return false;
+      }
     } catch (e) {
       console.error('Error posting payment:', e);
+      showFlash('error', 'خطا در ارتباط با سرور پرداخت');
+      return false;
     }
 
     setRequests((prev) =>
@@ -684,14 +826,15 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (r.id !== requestId) return r;
         return {
           ...r,
-          status: 'issuing', // پس از پرداخت به درحال صدور تغییر پیدا می‌کند
+          status: 'issuing',
           statusHistory: [
             ...r.statusHistory,
             {
               status: 'issuing',
               title: 'پرداخت موفق و در حال صدور',
               timestamp: today,
-              comment: 'حق بیمه واریز شد. وضعیت پرونده به «در حال صدور» تغییر یافت. منتظر صدور و بارگذاری فایل بیمه‌نامه توسط کارشناس باشید.',
+              comment:
+                'حق بیمه واریز شد. وضعیت پرونده به «در حال صدور» تغییر یافت. منتظر صدور و بارگذاری فایل بیمه‌نامه توسط کارشناس باشید.',
               author: 'درگاه پرداخت شاپرک',
             },
           ],
@@ -708,12 +851,16 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       })
     );
 
-    showFlash('success', 'پرداخت با موفقیت انجام شد و وضعیت پرونده به «در حال صدور» تغییر یافت ✅');
-
+    showFlash('success', 'پرداخت با موفقیت انجام شد و وضعیت پرونده به «در حال صدور» تغییر یافت');
     return true;
   };
 
-  const requestEndorsement = (requestId: string, requestType: EndorsementType, details: string, attachedDocName?: string) => {
+  const requestEndorsement = (
+    requestId: string,
+    requestType: EndorsementType,
+    details: string,
+    attachedDocName?: string
+  ) => {
     const today = getTodayJalali();
     const newEndorsement: EndorsementRecord = {
       id: `end-${Date.now()}`,
@@ -785,7 +932,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   ): Promise<boolean> => {
     const numericEndId = parseInt(endorsementId.replace('end-', ''), 10) || 1;
     try {
-      await fetch('/api/endorsement/pay/', {
+      const res = await apiFetch('/api/endorsement/pay/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -794,8 +941,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           bankName: paymentData?.bankName || 'سامانه شاپرک',
         }),
       });
+      if (!res.ok) return false;
     } catch (e) {
       console.error('Error paying endorsement:', e);
+      return false;
     }
 
     const today = getTodayJalali();
@@ -852,9 +1001,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   const resetDemoData = () => {
-    localStorage.removeItem('mosque_current_user');
-    localStorage.removeItem('mosque_admin_auth');
-    window.location.href = DJANGO_PATHS.home;
+    logout();
   };
 
   return (
@@ -873,6 +1020,9 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         selectedMosqueId,
         setSelectedMosqueId,
         currentMosque,
+        isCreatingNewMosque,
+        setIsCreatingNewMosque,
+        startNewMosque,
         persons,
         buildings,
         trustees,

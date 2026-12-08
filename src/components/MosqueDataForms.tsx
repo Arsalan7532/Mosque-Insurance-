@@ -17,15 +17,75 @@ import {
   FileSignature,
   Edit,
 } from 'lucide-react';
-import { toPersianDigits } from '../utils/calculator';
-import { PersonInfo } from '../types/insurance';
-import { NewMosqueModal } from './NewMosqueModal';
+import {
+  BuildingInformation,
+  MosqueQuestionnaire,
+  MosqueRegistration,
+  PersonInfo,
+  TrusteesBoard,
+} from '../types/insurance';
+import { getTodayJalali } from '../utils/persianDate';
 import { DJANGO_PATHS } from '../utils/router';
+
+const EMPTY_MOSQUE: MosqueRegistration = {
+  id: '',
+  mosque_name: '',
+  mosque_id: '',
+  mosque_Capacity: 100,
+  mosque_postalcode: '',
+  mosque_address: '',
+  mosque_phone: '',
+  created_phone: '',
+  province: 'تهران',
+  city: 'تهران',
+  create_date: '',
+};
+
+const EMPTY_BUILDING: BuildingInformation = {
+  total_land_area: 500,
+  total_bulding_area: 400,
+  user_type: 'مذهبی و عبادی',
+  structure_type: 'اسکلت بتنی',
+  structure_age: 10,
+  structure_meterage: 400,
+};
+
+const EMPTY_TRUSTEES: TrusteesBoard = {
+  number_TrusteesBoard: 5,
+  boss_fullname: '',
+  boss_nationalcode: '',
+  boss_phone: '',
+  boss_birthday: '',
+  secretary_fullname: '',
+  secretary_nationalcode: '',
+  secretary_phone: '',
+  secretary_birthday: '',
+};
+
+const EMPTY_QUESTIONNAIRE: MosqueQuestionnaire = {
+  bimeHavades: false,
+  dakhelRahn: false,
+  dakhelVagozar: false,
+  kharejMalek: false,
+  fireExtinguishers: true,
+  emergencyExit: true,
+};
+
+const FORM_STEPS = [
+  { step: 1, label: 'اطلاعات اصلی مسجد', path: DJANGO_PATHS.mainform, icon: Building2 },
+  { step: 2, label: 'خادمین و خدمتگزاران', path: DJANGO_PATHS.personform, icon: Users },
+  { step: 3, label: 'مشخصات ساختمان و زیربنا', path: DJANGO_PATHS.buildform, icon: Home },
+  { step: 4, label: 'اعضای هیأت امنا', path: DJANGO_PATHS.boardform, icon: UserCheck },
+  { step: 5, label: 'پرسشنامه ایمنی و وضعیت حقوقی', path: DJANGO_PATHS.questionform, icon: HelpCircle },
+];
 
 export const MosqueDataForms: React.FC = () => {
   const {
+    currentUser,
     currentMosque,
     selectedMosqueId,
+    isCreatingNewMosque,
+    startNewMosque,
     persons,
     buildings,
     trustees,
@@ -33,6 +93,7 @@ export const MosqueDataForms: React.FC = () => {
     hasActivePolicy,
     getActivePolicy,
     requests,
+    createMosque,
     saveMosque,
     savePersons,
     saveBuilding,
@@ -42,118 +103,176 @@ export const MosqueDataForms: React.FC = () => {
     setActiveFormStep,
     navigate,
     requestEndorsement,
+    setFlashMessage,
   } = usePortal();
 
-  const isLocked = hasActivePolicy(selectedMosqueId);
-  const activePolicy = getActivePolicy(selectedMosqueId);
-
-  // Check URL params for edit=true
+  const isLocked = !isCreatingNewMosque && hasActivePolicy(selectedMosqueId);
   const urlParams = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
-  const [isEditing, setIsEditing] = useState<boolean>(urlParams.get('edit') === 'true' || !isLocked);
+  const isEditParam = urlParams.get('edit') === 'true';
 
-  const currentBuilding = buildings[selectedMosqueId] || {
-    total_land_area: 500,
-    total_bulding_area: 400,
-    user_type: 'مذهبی و عبادی',
-    structure_type: 'اسکلت بتنی',
-    structure_age: 10,
-    structure_meterage: 400,
-  };
-
-  const currentTrustees = trustees[selectedMosqueId] || {
-    number_TrusteesBoard: 5,
-    boss_fullname: '',
-    boss_nationalcode: '',
-    boss_phone: '',
-    boss_birthday: '',
-    secretary_fullname: '',
-    secretary_nationalcode: '',
-    secretary_phone: '',
-    secretary_birthday: '',
-  };
-
-  const currentPersons = persons[selectedMosqueId] || [];
-  const currentQuestions = questionnaires[selectedMosqueId] || {
-    bimeHavades: false,
-    dakhelRahn: false,
-    dakhelVagozar: false,
-    kharejMalek: false,
-    fireExtinguishers: true,
-    emergencyExit: true,
-  };
-
-  const [mosqueState, setMosqueState] = useState(
-    currentMosque || {
-      id: selectedMosqueId,
-      mosque_name: '',
-      mosque_id: '',
-      mosque_Capacity: 100,
-      mosque_postalcode: '',
-      mosque_address: '',
-      mosque_phone: '',
-      created_phone: '',
-      province: 'تهران',
-      city: 'تهران',
-      create_date: '۱۴۰۳/۰۸/۰۱',
-    }
+  const [isEditing, setIsEditing] = useState<boolean>(isCreatingNewMosque || isEditParam || !isLocked);
+  const [mosqueState, setMosqueState] = useState<MosqueRegistration>(() =>
+    !isCreatingNewMosque && currentMosque
+      ? currentMosque
+      : { ...EMPTY_MOSQUE, create_date: getTodayJalali(), created_phone: currentUser?.phone || '' }
+  );
+  const [buildingState, setBuildingState] = useState<BuildingInformation>(
+    buildings[selectedMosqueId] || EMPTY_BUILDING
+  );
+  const [trusteesState, setTrusteesState] = useState<TrusteesBoard>(
+    trustees[selectedMosqueId] || EMPTY_TRUSTEES
+  );
+  const [personsState, setPersonsState] = useState<PersonInfo[]>(persons[selectedMosqueId] || []);
+  const [questionState, setQuestionState] = useState<MosqueQuestionnaire>(
+    questionnaires[selectedMosqueId] || EMPTY_QUESTIONNAIRE
   );
 
-  const [buildingState, setBuildingState] = useState(currentBuilding);
-  const [trusteesState, setTrusteesState] = useState(currentTrustees);
-  const [personsState, setPersonsState] = useState<PersonInfo[]>(currentPersons);
-  const [questionState, setQuestionState] = useState(currentQuestions);
-
+  const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [lockWarning, setLockWarning] = useState<string | null>(null);
   const [showEndorsementModal, setShowEndorsementModal] = useState(false);
   const [endorsementText, setEndorsementText] = useState('');
-  const [showNewMosqueModal, setShowNewMosqueModal] = useState(false);
+
+  // Split effects with stable dependencies so typing is never overwritten
+  useEffect(() => {
+    if (isCreatingNewMosque || !currentMosque) {
+      setMosqueState({
+        ...EMPTY_MOSQUE,
+        create_date: getTodayJalali(),
+        created_phone: currentUser?.phone || '',
+      });
+    } else {
+      setMosqueState(currentMosque);
+    }
+  }, [isCreatingNewMosque, currentMosque, currentUser?.phone]);
 
   useEffect(() => {
-    if (currentMosque) setMosqueState(currentMosque);
-    if (currentBuilding) setBuildingState(currentBuilding);
-    if (currentTrustees) setTrusteesState(currentTrustees);
-    if (currentPersons) setPersonsState(currentPersons);
-    if (currentQuestions) setQuestionState(currentQuestions);
-    setIsEditing(urlParams.get('edit') === 'true' || !isLocked);
-  }, [selectedMosqueId, currentMosque, currentBuilding, currentTrustees, currentPersons, currentQuestions, isLocked]);
+    if (isCreatingNewMosque || !selectedMosqueId) {
+      setBuildingState(EMPTY_BUILDING);
+    } else {
+      setBuildingState(buildings[selectedMosqueId] || EMPTY_BUILDING);
+    }
+  }, [isCreatingNewMosque, selectedMosqueId, buildings]);
 
-  // Attempting to edit when active policy exists triggers exact Django condition!
+  useEffect(() => {
+    if (isCreatingNewMosque || !selectedMosqueId) {
+      setTrusteesState(EMPTY_TRUSTEES);
+    } else {
+      setTrusteesState(trustees[selectedMosqueId] || EMPTY_TRUSTEES);
+    }
+  }, [isCreatingNewMosque, selectedMosqueId, trustees]);
+
+  useEffect(() => {
+    if (isCreatingNewMosque || !selectedMosqueId) {
+      setPersonsState([]);
+    } else {
+      setPersonsState(persons[selectedMosqueId] || []);
+    }
+  }, [isCreatingNewMosque, selectedMosqueId, persons]);
+
+  useEffect(() => {
+    if (isCreatingNewMosque || !selectedMosqueId) {
+      setQuestionState(EMPTY_QUESTIONNAIRE);
+    } else {
+      setQuestionState(questionnaires[selectedMosqueId] || EMPTY_QUESTIONNAIRE);
+    }
+  }, [isCreatingNewMosque, selectedMosqueId, questionnaires]);
+
+  useEffect(() => {
+    setIsEditing(isCreatingNewMosque || isEditParam || !isLocked);
+  }, [isCreatingNewMosque, isEditParam, isLocked]);
+
   const handleRequestEdit = () => {
     if (isLocked) {
-      setLockWarning('بدلیل داشتن بیمه نامه فعال شما مجاز به تغییر اطلاعات خود نیستید مگر آن که درخواست الحاقیه کنید.');
+      setLockWarning(
+        'بدلیل داشتن بیمه نامه فعال شما مجاز به تغییر اطلاعات خود نیستید مگر آن که درخواست الحاقیه کنید.'
+      );
       setTimeout(() => {
         navigate(DJANGO_PATHS.requestEndorsement, { mosque_id: selectedMosqueId });
       }, 1500);
       return;
     }
     setIsEditing(true);
-    navigate(window.location.pathname, { mosque_id: selectedMosqueId, edit: true });
+    navigate(window.location.pathname, {
+      mosque_id: selectedMosqueId || undefined,
+      edit: true,
+    });
   };
 
   const handleSaveCurrentStep = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (isLocked) {
-      setLockWarning('بدلیل داشتن بیمه نامه فعال شما مجاز به تغییر اطلاعات خود نیستید مگر آن که درخواست الحاقیه کنید.');
+      setLockWarning(
+        'بدلیل داشتن بیمه نامه فعال شما مجاز به تغییر اطلاعات خود نیستید مگر آن که درخواست الحاقیه کنید.'
+      );
       setShowEndorsementModal(true);
       return;
     }
 
-    if (activeFormStep === 1) {
-      await saveMosque(mosqueState);
-    } else if (activeFormStep === 2) {
-      await savePersons(selectedMosqueId, personsState);
-    } else if (activeFormStep === 3) {
-      await saveBuilding(selectedMosqueId, buildingState);
-    } else if (activeFormStep === 4) {
-      await saveTrustees(selectedMosqueId, trusteesState);
-    } else if (activeFormStep === 5) {
-      await saveQuestionnaire(selectedMosqueId, questionState);
-    }
+    setIsSaving(true);
+    try {
+      if (activeFormStep === 1) {
+        if (isCreatingNewMosque || !selectedMosqueId) {
+          const { id: _ignored, ...payload } = mosqueState;
+          const newId = await createMosque(payload);
+          if (!newId) return;
+          setSaveSuccess(true);
+          setTimeout(() => setSaveSuccess(false), 2000);
+          setActiveFormStep(2);
+          navigate(DJANGO_PATHS.personform, { mosque_id: newId });
+          return;
+        }
+        const ok = await saveMosque(mosqueState);
+        if (!ok) return;
+        setSaveSuccess(true);
+        setTimeout(() => setSaveSuccess(false), 2000);
+        setActiveFormStep(2);
+        navigate(DJANGO_PATHS.personform, { mosque_id: selectedMosqueId });
+        return;
+      }
 
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 2500);
+      if (!selectedMosqueId) {
+        setFlashMessage({
+          type: 'error',
+          text: 'ابتدا اطلاعات اصلی مسجد را در مرحله ۱ ثبت نمایید',
+        });
+        setActiveFormStep(1);
+        navigate(DJANGO_PATHS.mainform);
+        return;
+      }
+
+      if (activeFormStep === 2) {
+        const ok = await savePersons(selectedMosqueId, personsState);
+        if (!ok) return;
+        setSaveSuccess(true);
+        setTimeout(() => setSaveSuccess(false), 2000);
+        setActiveFormStep(3);
+        navigate(DJANGO_PATHS.buildform, { mosque_id: selectedMosqueId });
+      } else if (activeFormStep === 3) {
+        const ok = await saveBuilding(selectedMosqueId, buildingState);
+        if (!ok) return;
+        setSaveSuccess(true);
+        setTimeout(() => setSaveSuccess(false), 2000);
+        setActiveFormStep(4);
+        navigate(DJANGO_PATHS.boardform, { mosque_id: selectedMosqueId });
+      } else if (activeFormStep === 4) {
+        const ok = await saveTrustees(selectedMosqueId, trusteesState);
+        if (!ok) return;
+        setSaveSuccess(true);
+        setTimeout(() => setSaveSuccess(false), 2000);
+        setActiveFormStep(5);
+        navigate(DJANGO_PATHS.questionform, { mosque_id: selectedMosqueId });
+      } else if (activeFormStep === 5) {
+        const ok = await saveQuestionnaire(selectedMosqueId, questionState);
+        if (!ok) return;
+        setSaveSuccess(true);
+        setTimeout(() => setSaveSuccess(false), 2000);
+        navigate(DJANGO_PATHS.insurance, { mosque_id: selectedMosqueId });
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const addPersonRow = () => {
@@ -172,24 +291,15 @@ export const MosqueDataForms: React.FC = () => {
     setPersonsState(personsState.filter((_, i) => i !== index));
   };
 
-  const steps = [
-    { step: 1, label: 'اطلاعات اصلی مسجد', path: DJANGO_PATHS.mainform, icon: Building2 },
-    { step: 2, label: 'خادمین و خدمتگزاران', path: DJANGO_PATHS.personform, icon: Users },
-    { step: 3, label: 'مشخصات ساختمان و زیربنا', path: DJANGO_PATHS.buildform, icon: Home },
-    { step: 4, label: 'اعضای هیأت امنا', path: DJANGO_PATHS.boardform, icon: UserCheck },
-    { step: 5, label: 'پرسشنامه ایمنی و وضعیت حقوقی', path: DJANGO_PATHS.mainform, icon: HelpCircle },
-  ];
-
   const handleStepChange = (targetStep: number) => {
     setActiveFormStep(targetStep);
-    const targetPath = steps[targetStep - 1]?.path || DJANGO_PATHS.mainform;
+    const targetPath = FORM_STEPS[targetStep - 1]?.path || DJANGO_PATHS.mainform;
     navigate(targetPath, {
-      mosque_id: selectedMosqueId,
+      mosque_id: !isCreatingNewMosque && selectedMosqueId ? selectedMosqueId : undefined,
       edit: isEditing ? 'true' : undefined,
     });
   };
 
-  // Form field disabled state matches Django: "if selected and not editing: field.disabled = true"
   const isFieldDisabled = isLocked || !isEditing;
 
   return (
@@ -204,13 +314,14 @@ export const MosqueDataForms: React.FC = () => {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-500">مسجد انتخابی:</span>
             <span className="text-xs font-bold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
-              {currentMosque?.mosque_name || 'مسجدی یافت نشد'}
+              {!isCreatingNewMosque && currentMosque?.mosque_name
+                ? currentMosque.mosque_name
+                : 'مسجدی ثبت نشده'}
             </span>
             <button
               type="button"
-              onClick={() => setShowNewMosqueModal(true)}
+              onClick={startNewMosque}
               className="flex items-center gap-1.5 px-3 py-1 bg-emerald-800 hover:bg-emerald-900 text-white rounded-lg text-xs font-bold transition shadow-xs"
             >
               <Plus className="w-3.5 h-3.5 text-amber-300" />
@@ -259,7 +370,7 @@ export const MosqueDataForms: React.FC = () => {
 
         {/* Stepper Tabs */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-6">
-          {steps.map((s) => {
+          {FORM_STEPS.map((s) => {
             const Icon = s.icon;
             const isActive = activeFormStep === s.step;
             return (
@@ -285,7 +396,7 @@ export const MosqueDataForms: React.FC = () => {
       {saveSuccess && (
         <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-          <span>اطلاعات با موفقیت در سامانه ثبت و ذخیره گردید ✅</span>
+          <span>اطلاعات با موفقیت در پایگاه داده ثبت و ذخیره گردید</span>
         </div>
       )}
 
@@ -296,7 +407,7 @@ export const MosqueDataForms: React.FC = () => {
           <div className="space-y-5">
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <div className="font-bold text-slate-900 text-base">
-                ۱. مشخصات عمومی و ثبتی مسجد (mainform)
+                ۱. مشخصات عمومی و ثبتی مسجد
               </div>
               {!isEditing && !isLocked && (
                 <button
@@ -328,7 +439,7 @@ export const MosqueDataForms: React.FC = () => {
 
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
-                  کد شناسایی مسجد (سامانه اوقاف)
+                  کد شناسایی مسجد (سامانه اوقاف) <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
@@ -336,13 +447,14 @@ export const MosqueDataForms: React.FC = () => {
                   required
                   value={mosqueState.mosque_id}
                   onChange={(e) => setMosqueState({ ...mosqueState, mosque_id: e.target.value })}
+                  placeholder="مثال: 102030"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-700 focus:outline-none disabled:bg-slate-100 font-mono"
                 />
               </div>
 
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
-                  ظرفیت نمازگزار (نفر)
+                  ظرفیت نمازگزار (نفر) <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="number"
@@ -357,7 +469,7 @@ export const MosqueDataForms: React.FC = () => {
 
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
-                  کدپستی ۱۰ رقمی مسجد
+                  کدپستی ۱۰ رقمی مسجد <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
@@ -366,6 +478,7 @@ export const MosqueDataForms: React.FC = () => {
                   required
                   value={mosqueState.mosque_postalcode}
                   onChange={(e) => setMosqueState({ ...mosqueState, mosque_postalcode: e.target.value })}
+                  placeholder="مثال: 1234567890"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-700 focus:outline-none disabled:bg-slate-100 font-mono"
                 />
               </div>
@@ -377,6 +490,7 @@ export const MosqueDataForms: React.FC = () => {
                   disabled={isFieldDisabled}
                   value={mosqueState.mosque_phone}
                   onChange={(e) => setMosqueState({ ...mosqueState, mosque_phone: e.target.value })}
+                  placeholder="مثال: 02133445566"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-700 focus:outline-none disabled:bg-slate-100 font-mono"
                 />
               </div>
@@ -391,12 +505,15 @@ export const MosqueDataForms: React.FC = () => {
                   required
                   value={mosqueState.created_phone}
                   onChange={(e) => setMosqueState({ ...mosqueState, created_phone: e.target.value })}
+                  placeholder="مثال: 09121234567"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-700 focus:outline-none disabled:bg-slate-100 font-mono"
                 />
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block font-medium text-slate-700 mb-1">آدرس دقیق مسجد</label>
+                <label className="block font-medium text-slate-700 mb-1">
+                  آدرس دقیق مسجد <span className="text-rose-500">*</span>
+                </label>
                 <textarea
                   rows={2}
                   disabled={isFieldDisabled}
@@ -416,7 +533,7 @@ export const MosqueDataForms: React.FC = () => {
             <div className="flex items-center justify-between border-b border-slate-100 pb-2">
               <div>
                 <div className="font-bold text-slate-900 text-base">
-                  ۲. اطلاعات خادمین و خدمتگزاران مسجد (personform)
+                  ۲. اطلاعات خادمین و خدمتگزاران مسجد
                 </div>
                 <div className="text-xs text-slate-500">
                   جهت برقراری پوشش بیمه حوادث و غرامت دستمزد روزانه خادمین
@@ -434,86 +551,95 @@ export const MosqueDataForms: React.FC = () => {
               )}
             </div>
 
-            <div className="space-y-3">
-              {personsState.map((person, idx) => (
-                <div key={person.id || idx} className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-                  <div>
-                    <label className="block font-medium text-slate-700 mb-1">نام و نام خانوادگی خادم</label>
-                    <input
-                      type="text"
-                      disabled={isFieldDisabled}
-                      value={person.fullname_servan}
-                      onChange={(e) => {
-                        const updated = [...personsState];
-                        updated[idx].fullname_servan = e.target.value;
-                        setPersonsState(updated);
-                      }}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block font-medium text-slate-700 mb-1">نقش فرد در مسجد</label>
-                    <select
-                      disabled={isFieldDisabled}
-                      value={person.person_role}
-                      onChange={(e) => {
-                        const updated = [...personsState];
-                        updated[idx].person_role = e.target.value;
-                        setPersonsState(updated);
-                      }}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
-                    >
-                      <option value="خادم ثابت و سرایدار">خادم ثابت و سرایدار</option>
-                      <option value="موذن و امور فرهنگی">موذن و امور فرهنگی</option>
-                      <option value="امور فنی و تأسیساتی">امور فنی و تأسیساتی</option>
-                      <option value="خادم افتخاری">خادم افتخاری</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block font-medium text-slate-700 mb-1">شماره همراه خادم</label>
-                    <input
-                      type="text"
-                      disabled={isFieldDisabled}
-                      value={person.phone || ''}
-                      onChange={(e) => {
-                        const updated = [...personsState];
-                        updated[idx].phone = e.target.value;
-                        setPersonsState(updated);
-                      }}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono disabled:bg-slate-100"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1">
-                      <label className="block font-medium text-slate-700 mb-1">کد ملی</label>
+            {personsState.length === 0 ? (
+              <div className="p-6 text-center bg-slate-50 border border-dashed border-slate-300 rounded-xl text-xs text-slate-500 space-y-2">
+                <p>هنوز خادمی ثبت نشده است. برای افزودن خادم روی «افزودن خادم جدید» کلیک کنید یا برای رفتن به مرحله بعد دکمه ذخیره را بزنید.</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {personsState.map((person, idx) => (
+                  <div
+                    key={person.id || idx}
+                    className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+                  >
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">نام و نام خانوادگی خادم</label>
                       <input
                         type="text"
                         disabled={isFieldDisabled}
-                        value={person.national_id || ''}
+                        value={person.fullname_servan}
                         onChange={(e) => {
                           const updated = [...personsState];
-                          updated[idx].national_id = e.target.value;
+                          updated[idx] = { ...updated[idx], fullname_servan: e.target.value };
+                          setPersonsState(updated);
+                        }}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">نقش فرد در مسجد</label>
+                      <select
+                        disabled={isFieldDisabled}
+                        value={person.person_role}
+                        onChange={(e) => {
+                          const updated = [...personsState];
+                          updated[idx] = { ...updated[idx], person_role: e.target.value };
+                          setPersonsState(updated);
+                        }}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100"
+                      >
+                        <option value="خادم ثابت و سرایدار">خادم ثابت و سرایدار</option>
+                        <option value="موذن و امور فرهنگی">موذن و امور فرهنگی</option>
+                        <option value="امور فنی و تأسیساتی">امور فنی و تأسیساتی</option>
+                        <option value="خادم افتخاری">خادم افتخاری</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">شماره همراه خادم</label>
+                      <input
+                        type="text"
+                        disabled={isFieldDisabled}
+                        value={person.phone || ''}
+                        onChange={(e) => {
+                          const updated = [...personsState];
+                          updated[idx] = { ...updated[idx], phone: e.target.value };
                           setPersonsState(updated);
                         }}
                         className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono disabled:bg-slate-100"
                       />
                     </div>
-                    {!isFieldDisabled && personsState.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => removePersonRow(idx)}
-                        className="p-2 text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
+
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1">
+                        <label className="block font-medium text-slate-700 mb-1">کد ملی</label>
+                        <input
+                          type="text"
+                          disabled={isFieldDisabled}
+                          value={person.national_id || ''}
+                          onChange={(e) => {
+                            const updated = [...personsState];
+                            updated[idx] = { ...updated[idx], national_id: e.target.value };
+                            setPersonsState(updated);
+                          }}
+                          className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono disabled:bg-slate-100"
+                        />
+                      </div>
+                      {!isFieldDisabled && (
+                        <button
+                          type="button"
+                          onClick={() => removePersonRow(idx)}
+                          className="p-2 text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -522,7 +648,7 @@ export const MosqueDataForms: React.FC = () => {
           <div className="space-y-5">
             <div className="border-b border-slate-100 pb-2">
               <div className="font-bold text-slate-900 text-base">
-                ۳. مشخصات ساختمان و زیربنا (buildform)
+                ۳. مشخصات ساختمان و زیربنا
               </div>
               <div className="text-xs text-slate-500">
                 توجه: فرمول نرخ پایه بیمه مساجد در جدول مصوب مستقیماً بر اساس «متراژ کل زیربنا» محاسبه می‌شود.
@@ -558,7 +684,11 @@ export const MosqueDataForms: React.FC = () => {
                   required
                   value={buildingState.total_bulding_area}
                   onChange={(e) =>
-                    setBuildingState({ ...buildingState, total_bulding_area: Number(e.target.value) })
+                    setBuildingState({
+                      ...buildingState,
+                      total_bulding_area: Number(e.target.value),
+                      structure_meterage: Number(e.target.value),
+                    })
                   }
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-700 disabled:bg-slate-100 tabular-nums font-bold"
                 />
@@ -580,10 +710,12 @@ export const MosqueDataForms: React.FC = () => {
               </div>
 
               <div>
-                <label className="block font-medium text-slate-700 mb-1">قدمت بنا (سال ساخت)</label>
+                <label className="block font-medium text-slate-700 mb-1">قدمت بنا (سال)</label>
                 <input
                   type="number"
                   disabled={isFieldDisabled}
+                  min={0}
+                  max={500}
                   value={buildingState.structure_age}
                   onChange={(e) =>
                     setBuildingState({ ...buildingState, structure_age: Number(e.target.value) })
@@ -600,10 +732,30 @@ export const MosqueDataForms: React.FC = () => {
           <div className="space-y-5">
             <div className="border-b border-slate-100 pb-2">
               <div className="font-bold text-slate-900 text-base">
-                ۴. اعضای هیأت امنای مسجد (boardform)
+                ۴. اعضای هیأت امنای مسجد
               </div>
               <div className="text-xs text-slate-500">
                 مشخصات رئیس و دبیر هیأت امنا مطابق حکم مصوب اوقاف
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">تعداد اعضای هیأت امنا</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  disabled={isFieldDisabled}
+                  value={trusteesState.number_TrusteesBoard}
+                  onChange={(e) =>
+                    setTrusteesState({
+                      ...trusteesState,
+                      number_TrusteesBoard: Number(e.target.value) || 1,
+                    })
+                  }
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 tabular-nums"
+                />
               </div>
             </div>
 
@@ -645,6 +797,7 @@ export const MosqueDataForms: React.FC = () => {
                   <label className="block font-medium text-slate-700 mb-1">تاریخ تولد رئیس</label>
                   <input
                     type="text"
+                    placeholder="مثال: 1350/05/15"
                     disabled={isFieldDisabled}
                     value={trusteesState.boss_birthday}
                     onChange={(e) => setTrusteesState({ ...trusteesState, boss_birthday: e.target.value })}
@@ -674,7 +827,32 @@ export const MosqueDataForms: React.FC = () => {
                     maxLength={10}
                     disabled={isFieldDisabled}
                     value={trusteesState.secretary_nationalcode}
-                    onChange={(e) => setTrusteesState({ ...trusteesState, secretary_nationalcode: e.target.value })}
+                    onChange={(e) =>
+                      setTrusteesState({ ...trusteesState, secretary_nationalcode: e.target.value })
+                    }
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">شماره همراه دبیر</label>
+                  <input
+                    type="text"
+                    disabled={isFieldDisabled}
+                    value={trusteesState.secretary_phone}
+                    onChange={(e) => setTrusteesState({ ...trusteesState, secretary_phone: e.target.value })}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">تاریخ تولد دبیر</label>
+                  <input
+                    type="text"
+                    placeholder="مثال: 1360/08/20"
+                    disabled={isFieldDisabled}
+                    value={trusteesState.secretary_birthday}
+                    onChange={(e) =>
+                      setTrusteesState({ ...trusteesState, secretary_birthday: e.target.value })
+                    }
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-mono disabled:bg-slate-100"
                   />
                 </div>
@@ -708,13 +886,39 @@ export const MosqueDataForms: React.FC = () => {
 
               <label className="flex items-center justify-between p-3.5 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer">
                 <span className="font-medium text-slate-800">
-                  آیا بخشی از ساختمان در رهن یا واگذاری به غیر قرار دارد؟
+                  آیا بخشی از ساختمان در رهن قرار دارد؟
                 </span>
                 <input
                   type="checkbox"
                   disabled={isFieldDisabled}
                   checked={questionState.dakhelRahn}
                   onChange={(e) => setQuestionState({ ...questionState, dakhelRahn: e.target.checked })}
+                  className="w-4 h-4 text-emerald-800 rounded"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3.5 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer">
+                <span className="font-medium text-slate-800">
+                  آیا بخشی از ساختمان به غیر واگذار شده است؟
+                </span>
+                <input
+                  type="checkbox"
+                  disabled={isFieldDisabled}
+                  checked={questionState.dakhelVagozar}
+                  onChange={(e) => setQuestionState({ ...questionState, dakhelVagozar: e.target.checked })}
+                  className="w-4 h-4 text-emerald-800 rounded"
+                />
+              </label>
+
+              <label className="flex items-center justify-between p-3.5 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer">
+                <span className="font-medium text-slate-800">
+                  آیا بخش‌هایی در خارج از محدوده مالکیت مسجد مورد استفاده قرار می‌گیرد؟
+                </span>
+                <input
+                  type="checkbox"
+                  disabled={isFieldDisabled}
+                  checked={questionState.kharejMalek}
+                  onChange={(e) => setQuestionState({ ...questionState, kharejMalek: e.target.checked })}
                   className="w-4 h-4 text-emerald-800 rounded"
                 />
               </label>
@@ -765,10 +969,17 @@ export const MosqueDataForms: React.FC = () => {
             {!isFieldDisabled ? (
               <button
                 type="submit"
-                className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold transition shadow-xs"
+                disabled={isSaving}
+                className="w-full sm:w-auto flex items-center justify-center gap-2 px-6 py-2.5 bg-emerald-800 hover:bg-emerald-900 disabled:opacity-60 text-white rounded-xl text-xs font-bold transition shadow-xs"
               >
                 <Save className="w-4 h-4" />
-                <span>ذخیره و ثبت اطلاعات</span>
+                <span>
+                  {isSaving
+                    ? 'در حال ذخیره...'
+                    : activeFormStep < 5
+                    ? 'ذخیره و رفتن به مرحله بعد'
+                    : 'ذخیره و ثبت نهایی اطلاعات'}
+                </span>
               </button>
             ) : isLocked ? (
               <button
@@ -789,14 +1000,6 @@ export const MosqueDataForms: React.FC = () => {
                 <span>ویرایش اطلاعات</span>
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => navigate(DJANGO_PATHS.insurance, { mosque_id: selectedMosqueId })}
-              className="w-full sm:w-auto px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition shadow-xs"
-            >
-              رفتن به محاسبه حق بیمه (/insurance/) →
-            </button>
           </div>
         </div>
       </form>
@@ -831,13 +1034,18 @@ export const MosqueDataForms: React.FC = () => {
                 type="button"
                 onClick={() => {
                   if (endorsementText.trim()) {
-                    const req = getActivePolicy(selectedMosqueId) || requests.find((r) => r.mosqueId === selectedMosqueId);
+                    const req =
+                      getActivePolicy(selectedMosqueId) ||
+                      requests.find((r) => r.mosqueId === selectedMosqueId);
                     if (req) {
                       requestEndorsement(req.id, 'other', endorsementText.trim());
                     }
                     setShowEndorsementModal(false);
                     setEndorsementText('');
-                    alert('درخواست الحاقیه شما با موفقیت ثبت شد و به کارتابل پشتیبانی ارسال گردید.');
+                    setFlashMessage({
+                      type: 'success',
+                      text: 'درخواست الحاقیه شما با موفقیت ثبت شد و به کارتابل پشتیبانی ارسال گردید.',
+                    });
                   }
                 }}
                 className="px-5 py-2 bg-emerald-800 text-white rounded-lg text-xs font-bold hover:bg-emerald-900 transition"
@@ -848,12 +1056,6 @@ export const MosqueDataForms: React.FC = () => {
           </div>
         </div>
       )}
-
-      {/* New Mosque Modal */}
-      <NewMosqueModal
-        isOpen={showNewMosqueModal}
-        onClose={() => setShowNewMosqueModal(false)}
-      />
     </div>
   );
 };

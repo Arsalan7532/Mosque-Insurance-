@@ -50,7 +50,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewMosque }) => {
     currentPath === DJANGO_PATHS.mainform ||
     currentPath === DJANGO_PATHS.personform ||
     currentPath === DJANGO_PATHS.buildform ||
-    currentPath === DJANGO_PATHS.boardform;
+    currentPath === DJANGO_PATHS.boardform ||
+    currentPath === DJANGO_PATHS.questionform;
 
   // Close drawer on Escape key press
   useEffect(() => {
@@ -112,7 +113,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewMosque }) => {
       id: 'questions',
       label: 'پرسشنامه ایمنی و کاربری',
       desc: 'وضعیت تجهیزات ایمنی و سیستم گرمایش',
-      path: DJANGO_PATHS.mainform,
+      path: DJANGO_PATHS.questionform,
       step: 5,
       icon: FileQuestion,
     },
@@ -176,10 +177,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewMosque }) => {
         {/* Scrollable Content Body */}
         <div className="flex-1 overflow-y-auto overscroll-contain px-3 sm:px-4 py-3 sm:py-4 space-y-3 sm:space-y-4 touch-pan-y">
           {/* Active Mosque Status Card */}
-          {currentMosque && (
+          {currentMosque ? (
             <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
               <div className="flex items-center justify-between text-xs text-slate-500">
-                <span>مسجد فعال انتخابی:</span>
+                <span>مسجد فعال:</span>
                 <span className="font-mono text-emerald-900 font-bold bg-emerald-100/70 px-2 py-0.5 rounded text-[11px]">
                   کد: {toPersianDigits(currentMosque.mosque_id || '')}
                 </span>
@@ -211,6 +212,26 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewMosque }) => {
                 >
                   <Plus className="w-3.5 h-3.5 text-emerald-700" />
                   <span>ثبت و اضافه کردن مسجد جدید</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
+              <div className="font-bold text-slate-700 text-sm">مسجدی ثبت نشده</div>
+              <p className="text-[11px] text-slate-500">
+                برای محاسبه حق بیمه و ثبت پرونده، ابتدا مشخصات مسجد را وارد نمایید.
+              </p>
+              {onOpenNewMosque && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMenuOpen(false);
+                    onOpenNewMosque();
+                  }}
+                  className="w-full mt-1 flex items-center justify-center gap-1.5 py-2 px-3 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold transition shadow-2xs"
+                >
+                  <Plus className="w-3.5 h-3.5 text-amber-300" />
+                  <span>ثبت مسجد جدید</span>
                 </button>
               )}
             </div>

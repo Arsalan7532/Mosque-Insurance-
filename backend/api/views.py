@@ -1,12 +1,238 @@
 # api/views.py
 
-from rest_framework.views import APIView
-from rest_framework.response import Response
+import json
+import random
+
+from django.db import connection
+from django.http import JsonResponse
+from django.middleware.csrf import get_token
 from django.utils import timezone
+from rest_framework.response import Response
+from rest_framework.views import APIView
 import requests
 
-from forms.models import MainRegistration
-from Insurance.models import Insurance, Coverage
+import jalali_utils
+from forms.models import (
+    BuildingInformation,
+    MainRegistration,
+    PersonInfo,
+    Signup,
+    TrusteesBoard,
+    question,
+)
+from Insurance.models import Coverage, EndorsementRequest, Insurance
+from payment.models import Payment
+
+
+def csrf_token_view(request):
+    return JsonResponse({'csrfToken': get_token(request)})
+
+
+def user_data_view(request):
+    if not request.session.get('is_logged_in', False):
+        return JsonResponse({'error': 'ابتدا وارد حساب کاربری خود شوید.'}, status=401)
+
+    username = request.session.get('username')
+    user = Signup.objects.filter(username=username).first() if username else None
+    if not user:
+        return JsonResponse({'error': 'نشست کاربری معتبر نیست.'}, status=401)
+
+    mosque_rows = list(MainRegistration.objects.filter(registration=user).order_by('-id'))
+    mosques = []
+    persons_map = {}
+    buildings_map = {}
+    trustees_map = {}
+    questionnaires_map = {}
+    coverages_map = {}
+
+    for m in mosque_rows:
+        mid = str(m.id)
+        mosques.append(
+            {
+                'id': mid,
+                'mosque_name': m.mosque_name,
+                'mosque_id': str(m.mosque_id),
+                'mosque_Capacity': int(m.mosque_Capacity or 0),
+                'mosque_postalcode': m.mosque_postalcode or '',
+                'mosque_address': m.mosque_address or '',
+                'mosque_phone': m.mosque_phone or '',
+                'created_phone': m.created_phone or '',
+                'province': 'تهران',
+                'city': 'تهران',
+                'create_date': jalali_utils.to_jalali_date(m.create_date) if m.create_date else '',
+            }
+        )
+
+        p_rows = PersonInfo.objects.filter(registration=m).order_by('id')
+        persons_map[mid] = [
+            {
+                'id': str(p.id),
+                'servan_number': int(p.servan_number or 1),
+                'fullname_servan': p.fullname_servan or '',
+                'person_role': p.person_role or 'خادم',
+            }
+            for p in p_rows
+        ]
+
+        b_row = BuildingInformation.objects.filter(registration=m).order_by('-id').first()
+        if b_row:
+            buildings_map[mid] = {
+                'total_land_area': int(b_row.total_land_area or 0),
+                'total_bulding_area': int(b_row.total_bulding_area or 0),
+                'user_type': b_row.user_type or 'مذهبی و عبادی',
+                'structure_type': b_row.structure_type or 'اسکلت بتنی',
+                'structure_age': int(b_row.structure_age or 0),
+                'structure_meterage': int(b_row.structure_meterage or b_row.total_bulding_area or 0),
+            }
+
+        t_row = TrusteesBoard.objects.filter(registration=m).order_by('-id').first()
+        if t_row:
+            trustees_map[mid] = {
+                'number_TrusteesBoard': int(t_row.number_TrusteesBoard or 5),
+                'boss_fullname': t_row.boss_fullname or '',
+                'boss_nationalcode': t_row.boss_nationalcode or '',
+                'boss_phone': t_row.boss_phone or '',
+                'boss_birthday': jalali_utils.to_jalali_date(t_row.boss_birthday) if t_row.boss_birthday else '',
+                'secretary_fullname': t_row.secretary_fullname or '',
+                'secretary_nationalcode': t_row.secretary_nationalcode or '',
+                'secretary_phone': t_row.secretary_phone or '',
+                'secretary_birthday': (
+                    jalali_utils.to_jalali_date(t_row.secretary_birthday) if t_row.secretary_birthday else ''
+                ),
+            }
+
+        q_row = question.objects.filter(registration=m).order_by('-id').first()
+        if q_row:
+            questionnaires_map[mid] = {
+                'bimeHavades': bool(q_row.bimeHavades),
+                'dakhelRahn': bool(q_row.dakhelRahn),
+                'dakhelVagozar': bool(q_row.dakhelVagozar),
+                'kharejMalek': bool(q_row.kharejMalek),
+                'fireExtinguishers': True,
+                'emergencyExit': True,
+            }
+
+        cov_row = Coverage.objects.filter(signup=user, mosque=m).order_by('-id').first()
+        if cov_row:
+            coverages_map[mid] = {
+                'vahanele_motori': bool(cov_row.vahanele_motori),
+                'hazine_pezezhki': bool(cov_row.hazine_pezezhki),
+                'jange_az_sanavi': bool(cov_row.jange_az_sanavi),
+                'masouliat_ashkhas_sevom': bool(cov_row.masouliat_ashkhas_sevom),
+                'tedad_diyat': bool(cov_row.tedad_diyat),
+                'masouliat_mojri': bool(cov_row.masouliat_mojri),
+                'tabareh_66': bool(cov_row.tabareh_66),
+                'tabareh_66_person': float(cov_row.tabareh_66_person or 0),
+                'tabareh_66_total': float(cov_row.tabareh_66_total or 0),
+                'mamooriat_kharej': bool(cov_row.mamooriat_kharej),
+                'mamooriat_kharej_person': float(cov_row.mamooriat_kharej_person or 0),
+                'mamooriat_kharej_total': float(cov_row.mamooriat_kharej_total or 0),
+                'gharamat_roozane': bool(cov_row.gharamat_roozane),
+                'gharamat_roozane_person': float(cov_row.gharamat_roozane_person or 0),
+                'gharamat_roozane_total': float(cov_row.gharamat_roozane_total or 0),
+                'hazine_kargoshay': bool(cov_row.hazine_kargoshay),
+                'hazine_kargoshay_person': float(cov_row.hazine_kargoshay_person or 0),
+                'hazine_kargoshay_total': float(cov_row.hazine_kargoshay_total or 0),
+                'die_increase': bool(cov_row.die_increase),
+                'die_increase_option': cov_row.die_increase_option or '2',
+            }
+
+    # Inspect actual columns so pre-0009 databases still return insurances safely
+    raw_insurances = []
+    try:
+        with connection.cursor() as cursor:
+            desc = connection.introspection.get_table_description(cursor, Insurance._meta.db_table)
+            ins_cols = {col.name for col in desc}
+            extra_select = []
+            if 'tracking_code' in ins_cols:
+                extra_select.append('ins.tracking_code')
+            else:
+                extra_select.append('NULL AS tracking_code')
+            if 'policy_number' in ins_cols:
+                extra_select.append('ins.policy_number')
+            else:
+                extra_select.append('NULL AS policy_number')
+
+            cursor.execute(
+                f'SELECT ins.id, ins.signup_id, ins.coverage_id, ins.premium_quote, ins.status, '
+                f'ins.policy_image, ins.created_at, ins.issued_at, ins.valid_until, '
+                f'{", ".join(extra_select)}, cov.mosque_id AS cov_mosque_id '
+                f'FROM "{Insurance._meta.db_table}" ins '
+                f'LEFT JOIN "{Coverage._meta.db_table}" cov ON ins.coverage_id = cov.id '
+                f'WHERE ins.signup_id = %s ORDER BY ins.id DESC',
+                [user.id],
+            )
+            col_names = [c[0] for c in cursor.description]
+            for row in cursor.fetchall():
+                item = dict(zip(col_names, row))
+                for dt_key in ('created_at', 'issued_at', 'valid_until'):
+                    if item.get(dt_key) is not None:
+                        item[dt_key] = str(item[dt_key])
+                raw_insurances.append(item)
+    except Exception:
+        raw_insurances = []
+
+    return JsonResponse(
+        {
+            'user': {
+                'id': str(user.id),
+                'username': user.username,
+                'email': user.email,
+                'phone': mosque_rows[0].created_phone if mosque_rows else '',
+                'fullName': user.username,
+                'role': 'auditor' if user.username == 'admin' else 'user',
+            },
+            'mosques': mosques,
+            'persons': persons_map,
+            'buildings': buildings_map,
+            'trustees': trustees_map,
+            'questionnaires': questionnaires_map,
+            'coverages': coverages_map,
+            'rawInsurances': raw_insurances,
+        }
+    )
+
+
+def endorsement_pay_view(request):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'روش درخواست نامعتبر است.'}, status=405)
+    if not request.session.get('is_logged_in', False):
+        return JsonResponse({'error': 'ابتدا وارد حساب کاربری خود شوید.'}, status=401)
+
+    username = request.session.get('username')
+    user = Signup.objects.filter(username=username).first() if username else None
+    if not user:
+        return JsonResponse({'error': 'نشست کاربری معتبر نیست.'}, status=401)
+
+    try:
+        payload = json.loads((request.body.decode('utf-8') if request.body else '{}') or '{}')
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return JsonResponse({'error': 'ساختار داده نامعتبر است.'}, status=400)
+
+    end_id = payload.get('endorsementId')
+    if not end_id:
+        return JsonResponse({'error': 'شناسه الحاقیه الزامی است.'}, status=400)
+
+    try:
+        end_obj = EndorsementRequest.objects.filter(id=int(end_id), requested_by=user).first()
+    except Exception:
+        end_obj = None
+
+    if not end_obj:
+        return JsonResponse({'error': 'درخواست الحاقیه یافت نشد.'}, status=404)
+
+    ref_id = f'SHAP-END-{random.randint(1000000, 9999999)}'
+    authority = f'A000000000000000000000000000{random.randint(100000, 999999)}'
+    Payment.objects.create(
+        insurance_data_id=end_obj.insurance_id,
+        amount=max(0, int(end_obj.premium_difference or 0)),
+        status='paid',
+        authority=authority,
+        ref_id=ref_id,
+    )
+    end_obj.reviewed_at = timezone.now()
+    end_obj.save(update_fields=['reviewed_at'])
+    return JsonResponse({'success': True, 'refId': ref_id, 'authority': authority})
 
 
 class RequestQuoteAPIView(APIView):

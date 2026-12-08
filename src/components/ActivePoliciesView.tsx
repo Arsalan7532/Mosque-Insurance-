@@ -140,7 +140,7 @@ export const ActivePoliciesView: React.FC<ActivePoliciesViewProps> = ({
             پس از تکمیل مشخصات مسجد و پرداخت حق بیمه در درگاه، وضعیت به «در حال صدور» تغییر یافته و پس از تایید کارشناس، بیمه‌نامه رسمی فعال خواهد شد.
           </p>
           <button
-            onClick={() => setActiveView('forms')}
+            onClick={onOpenNewMosque || (() => setActiveView('forms'))}
             className="px-6 py-2.5 bg-emerald-800 text-white rounded-xl text-xs font-bold hover:bg-emerald-900 transition"
           >
             شروع ثبت مشخصات مسجد

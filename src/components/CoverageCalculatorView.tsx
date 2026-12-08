@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { usePortal } from '../context/PortalContext';
 import {
   Calculator,
@@ -30,10 +30,35 @@ import {
 import { InsuranceCoverage, EndorsementType } from '../types/insurance';
 import { DJANGO_PATHS } from '../utils/router';
 
+const DEFAULT_COVERAGE: InsuranceCoverage = {
+  vahanele_motori: true,
+  hazine_pezezhki: true,
+  jange_az_sanavi: false,
+  masouliat_ashkhas_sevom: true,
+  tedad_diyat: true,
+  masouliat_mojri: false,
+  tabareh_66: true,
+  tabareh_66_person: 500_000_000,
+  tabareh_66_total: 2_000_000_000,
+  mamooriat_kharej: true,
+  mamooriat_kharej_person: 300_000_000,
+  mamooriat_kharej_total: 1_200_000_000,
+  gharamat_roozane: true,
+  gharamat_roozane_person: 1_000_000,
+  gharamat_roozane_total: 60_000_000,
+  hazine_kargoshay: true,
+  hazine_kargoshay_person: 50_000_000,
+  hazine_kargoshay_total: 200_000_000,
+  die_increase: true,
+  die_increase_option: '2',
+};
+
 export const CoverageCalculatorView: React.FC = () => {
   const {
+    mosques,
     currentMosque,
     selectedMosqueId,
+    startNewMosque,
     buildings,
     coverages,
     saveCoverage,
@@ -60,30 +85,7 @@ export const CoverageCalculatorView: React.FC = () => {
     structure_meterage: 600,
   };
 
-  const initialCoverage = coverages[selectedMosqueId] || {
-    vahanele_motori: true,
-    hazine_pezezhki: true,
-    jange_az_sanavi: false,
-    masouliat_ashkhas_sevom: true,
-    tedad_diyat: true,
-    masouliat_mojri: false,
-    tabareh_66: true,
-    tabareh_66_person: 500_000_000,
-    tabareh_66_total: 2_000_000_000,
-    mamooriat_kharej: true,
-    mamooriat_kharej_person: 300_000_000,
-    mamooriat_kharej_total: 1_200_000_000,
-    gharamat_roozane: true,
-    gharamat_roozane_person: 1_000_000,
-    gharamat_roozane_total: 60_000_000,
-    hazine_kargoshay: true,
-    hazine_kargoshay_person: 50_000_000,
-    hazine_kargoshay_total: 200_000_000,
-    die_increase: true,
-    die_increase_option: '2',
-  };
-
-  const [cov, setCov] = useState<InsuranceCoverage>(initialCoverage);
+  const [cov, setCov] = useState<InsuranceCoverage>(coverages[selectedMosqueId] || DEFAULT_COVERAGE);
   const [submittedMessage, setSubmittedMessage] = useState(false);
 
   // Simulation mode for calculating endorsement differences
@@ -95,6 +97,39 @@ export const CoverageCalculatorView: React.FC = () => {
   const [endorsementText, setEndorsementText] = useState('');
   const [endorsementDocName, setEndorsementDocName] = useState('');
   const [endorsementSuccessMsg, setEndorsementSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCov(coverages[selectedMosqueId] || DEFAULT_COVERAGE);
+  }, [selectedMosqueId, coverages]);
+
+  if (!mosques || mosques.length === 0 || !currentMosque) {
+    return (
+      <div className="max-w-xl mx-auto my-10">
+        <div className="bg-white rounded-2xl border border-amber-200 p-8 text-center space-y-5 shadow-xs">
+          <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200 flex items-center justify-center mx-auto">
+            <AlertTriangle className="w-7 h-7" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-lg font-bold text-slate-900">
+              ابتدا اطلاعات مسجد را وارد نمایید
+            </h2>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              برای محاسبه حق بیمه و انتخاب پوشش‌های مسئولیت مدنی، ابتدا باید مشخصات مسجد خود را در سامانه ثبت کنید.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={startNewMosque}
+            className="inline-flex items-center justify-center gap-2 px-6 py-3 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold transition shadow-xs"
+          >
+            <Building className="w-4 h-4 text-amber-300" />
+            <span>رفتن به ثبت اطلاعات مسجد</span>
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   // Live calculation - base_price is 0 in endorsement mode matching Django!
   const isEndorsementActive = (isLocked && isSimulatingEndorsement) || isEndorsementParam;
@@ -114,7 +149,7 @@ export const CoverageCalculatorView: React.FC = () => {
     const updated = { ...cov, [key]: !cov[key] };
     setCov(updated);
     if (!isLocked) {
-      saveCoverage(selectedMosqueId, updated);
+      saveCoverage(selectedMosqueId, updated, false);
     }
   };
 
@@ -126,14 +161,16 @@ export const CoverageCalculatorView: React.FC = () => {
     const updated = { ...cov, [field]: val };
     setCov(updated);
     if (!isLocked) {
-      saveCoverage(selectedMosqueId, updated);
+      saveCoverage(selectedMosqueId, updated, false);
     }
   };
 
   const handleProceedToPayment = async () => {
-    await saveCoverage(selectedMosqueId, cov);
-    await submitInsuranceRequest(selectedMosqueId);
-    navigate(DJANGO_PATHS.pay, { mosque_id: selectedMosqueId });
+    const reqId = await submitInsuranceRequest(selectedMosqueId, cov);
+    if (reqId) {
+      setSubmittedMessage(true);
+      navigate(DJANGO_PATHS.pay, { mosque_id: selectedMosqueId });
+    }
   };
 
   const handleOpenEndorsementModalFromSimulation = () => {

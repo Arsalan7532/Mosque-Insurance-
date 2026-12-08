@@ -11,20 +11,25 @@ import { PaymentGatewayView } from './components/PaymentGatewayView';
 import { ActivePoliciesView } from './components/ActivePoliciesView';
 import { PolicyCertificateModal } from './components/PolicyCertificateModal';
 import { NotificationCenterModal } from './components/NotificationCenterModal';
-import { DjangoAdminView } from './components/DjangoAdminView';
-import { NewMosqueModal } from './components/NewMosqueModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { ChatbotWidget } from './features/chatbot/ChatbotWidget';
 import { AuthView } from './components/AuthView';
 import { DJANGO_PATHS } from './utils/router';
 
 const MainPortalContent: React.FC = () => {
-  const { currentPath, activeView, currentUser, navigate, flashMessage, setFlashMessage } = usePortal();
+  const {
+    currentPath,
+    activeView,
+    currentUser,
+    navigate,
+    startNewMosque,
+    flashMessage,
+    setFlashMessage,
+  } = usePortal();
 
   // Modals state
   const [certificateReqId, setCertificateReqId] = useState<string | null>(null);
   const [showNotificationCenter, setShowNotificationCenter] = useState<boolean>(false);
-  const [showNewMosqueModal, setShowNewMosqueModal] = useState<boolean>(false);
 
   const handleOpenCertificate = (reqId: string) => {
     setCertificateReqId(reqId);
@@ -34,11 +39,6 @@ const MainPortalContent: React.FC = () => {
     navigate(DJANGO_PATHS.myinsurance);
     setCertificateReqId(reqId);
   };
-
-  // If path is /admin/, show dedicated authentic Django Admin View directly
-  if (currentPath.startsWith('/admin/') || activeView === 'admin') {
-    return <DjangoAdminView />;
-  }
 
   // If user is not authenticated, show AuthView (/account/login/ or /account/signin/)
   if (!currentUser) {
@@ -55,13 +55,11 @@ const MainPortalContent: React.FC = () => {
       {/* Top Header with Drawer Menu Trigger & User badge */}
       <Header
         onOpenNotifications={() => setShowNotificationCenter(true)}
-        onOpenNewMosque={() => setShowNewMosqueModal(true)}
+        onOpenNewMosque={startNewMosque}
       />
 
       {/* Slide-out Navigation Drawer (Housed exclusively here) */}
-      <Sidebar
-        onOpenNewMosque={() => setShowNewMosqueModal(true)}
-      />
+      <Sidebar onOpenNewMosque={startNewMosque} />
 
       {/* Main Workspace Canvas */}
       <div className="flex-1 flex max-w-7xl w-full mx-auto">
@@ -99,7 +97,7 @@ const MainPortalContent: React.FC = () => {
           ) : activeView === 'policies' ? (
             <ActivePoliciesView
               onOpenCertificate={handleOpenCertificate}
-              onOpenNewMosque={() => setShowNewMosqueModal(true)}
+              onOpenNewMosque={startNewMosque}
             />
           ) : activeView === 'documents' ? (
             <DocumentUploadView />
@@ -127,7 +125,7 @@ const MainPortalContent: React.FC = () => {
           ) : (
             <DashboardView
               onOpenCertificate={handleOpenCertificate}
-              onOpenNewMosque={() => setShowNewMosqueModal(true)}
+              onOpenNewMosque={startNewMosque}
             />
           )}
         </main>
@@ -145,14 +143,6 @@ const MainPortalContent: React.FC = () => {
       {showNotificationCenter && (
         <NotificationCenterModal
           onClose={() => setShowNotificationCenter(false)}
-        />
-      )}
-
-      {/* New Mosque Modal */}
-      {showNewMosqueModal && (
-        <NewMosqueModal
-          isOpen={showNewMosqueModal}
-          onClose={() => setShowNewMosqueModal(false)}
         />
       )}
 

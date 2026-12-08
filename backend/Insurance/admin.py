@@ -128,17 +128,24 @@ class EndorsementRequestAdmin(admin.ModelAdmin):
         boss_name = boss.boss_fullname if boss else "نامشخص"
         boss_phone = boss.boss_phone if boss else mosque.created_phone
 
-        html = f"""
-        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; font-size: 12px; line-height: 1.8;">
-            <b>نام مسجد:</b> {mosque.mosque_name} (کد: {mosque.mosque_id})<br/>
-            <b>نشانی:</b> {mosque.mosque_address}<br/>
-            <b>متراژ زیربنای فعلی:</b> {area} مترمربع<br/>
-            <b>رئیس هیأت امنا:</b> {boss_name} ({boss_phone})<br/>
-            <b>شماره بیمه‌نامه معتبر:</b> {insurance.policy_number or insurance.tracking_code}<br/>
-            <b>تاریخ اعتبار بیمه‌نامه:</b> تا {insurance.valid_until_jalali}
-        </div>
-        """
-        return format_html(html)
+        return format_html(
+            '<div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px; font-size: 12px; line-height: 1.8;">'
+            '<b>نام مسجد:</b> {} (کد: {})<br/>'
+            '<b>نشانی:</b> {}<br/>'
+            '<b>متراژ زیربنای فعلی:</b> {} مترمربع<br/>'
+            '<b>رئیس هیأت امنا:</b> {} ({})<br/>'
+            '<b>شماره بیمه‌نامه معتبر:</b> {}<br/>'
+            '<b>تاریخ اعتبار بیمه‌نامه:</b> تا {}'
+            '</div>',
+            mosque.mosque_name,
+            mosque.mosque_id,
+            mosque.mosque_address,
+            area,
+            boss_name,
+            boss_phone,
+            insurance.policy_number or insurance.tracking_code,
+            insurance.valid_until_jalali,
+        )
     mosque_full_info.short_description = "اطلاعات مفید مسجد"
 
     @admin.action(description="✅ تأیید درخواست‌های الحاقیه انتخاب‌شده و صدور رسمی")
@@ -230,3 +237,9 @@ class NotificationAdmin(admin.ModelAdmin):
     list_display = ('title', 'user', 'notif_type', 'channel', 'sms_number', 'is_read', 'created_at')
     list_filter = ('channel', 'notif_type', 'is_read')
     search_fields = ('title', 'message', 'user__username', 'sms_number')
+
+
+@admin.register(Coverage)
+class CoverageAdmin(admin.ModelAdmin):
+    list_display = ('id', 'signup', 'mosque', 'vahanele_motori', 'hazine_pezezhki', 'tabareh_66', 'die_increase')
+    search_fields = ('signup__username', 'mosque__mosque_name')

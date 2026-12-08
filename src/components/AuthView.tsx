@@ -6,12 +6,13 @@ import {
   User,
   Mail,
   Phone,
-  ShieldCheck,
   ArrowLeft,
   CheckCircle2,
   AlertCircle,
   Sparkles,
 } from 'lucide-react';
+
+import { apiFetch, setCsrfToken, setAuthToken } from '../utils/api';
 
 interface AuthViewProps {
   initialMode?: 'login' | 'signin';
@@ -40,7 +41,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login', onSuc
 
     try {
       if (mode === 'signin') {
-        const res = await fetch('/account/signin/', {
+        const res = await apiFetch('/account/signin/', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -51,10 +52,13 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login', onSuc
             fullName: fullName.trim(),
           }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok || data.error) {
           throw new Error(data.error || 'خطا در ثبت‌نام');
         }
+
+        if (data.csrfToken) setCsrfToken(data.csrfToken);
+        if (data.token) setAuthToken(data.token);
 
         setSuccessMsg('ثبت‌نام با موفقیت انجام شد! در حال ورود به پرتال...');
         if (data.user) {
@@ -65,9 +69,9 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login', onSuc
         setTimeout(() => {
           navigate('/');
           if (onSuccess) onSuccess();
-        }, 1000);
+        }, 700);
       } else {
-        const res = await fetch('/account/login/', {
+        const res = await apiFetch('/account/login/', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -75,36 +79,30 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login', onSuc
             password: password.trim(),
           }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok || data.error) {
           throw new Error(data.error || 'نام کاربری یا رمز عبور نامعتبر است');
         }
+
+        if (data.csrfToken) setCsrfToken(data.csrfToken);
+        if (data.token) setAuthToken(data.token);
 
         setSuccessMsg('ورود موفقیت‌آمیز بود! خوش آمدید.');
         if (data.user) {
           setCurrentUser(data.user);
           localStorage.setItem('mosque_current_user', JSON.stringify(data.user));
-          if (data.user.role === 'auditor') {
-            localStorage.setItem('mosque_admin_auth', 'true');
-          }
         }
 
         setTimeout(() => {
           navigate('/');
           if (onSuccess) onSuccess();
-        }, 800);
+        }, 600);
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'خطا در برقراری ارتباط');
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleQuickLogin = (uname: string, pass: string) => {
-    setUsername(uname);
-    setPassword(pass);
-    setMode('login');
   };
 
   return (
@@ -283,38 +281,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login', onSuc
               )}
             </button>
           </form>
-
-          {/* Quick Demo Credentials */}
-          <div className="pt-4 border-t border-slate-100">
-            <div className="text-[11px] text-slate-400 font-semibold mb-2">
-              ورود سریع کاربران نمونه سامانه:
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('admin', 'admin1234')}
-                className="p-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl text-right transition"
-              >
-                <div className="font-bold text-[11px] text-emerald-950 flex items-center gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-800" />
-                  <span>ادمین اوقاف</span>
-                </div>
-                <div className="text-[10px] text-slate-500 font-mono">admin / admin1234</div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleQuickLogin('ali', 'admin1234')}
-                className="p-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-right transition"
-              >
-                <div className="font-bold text-[11px] text-slate-800 flex items-center gap-1">
-                  <User className="w-3.5 h-3.5 text-slate-600" />
-                  <span>کاربر مسجد علی</span>
-                </div>
-                <div className="text-[10px] text-slate-500 font-mono">ali / admin1234</div>
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     </div>

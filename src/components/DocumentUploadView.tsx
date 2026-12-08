@@ -25,7 +25,7 @@ export const DocumentUploadView: React.FC = () => {
               <span>مدارک و اسناد ضمیمه</span>
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              پرونده مسجد «{currentMosque?.mosque_name || 'مسجد انتخاب شده'}»
+              {currentMosque?.mosque_name ? `پرونده مسجد «${currentMosque.mosque_name}»` : 'مسجدی ثبت نشده'}
             </p>
           </div>
 
