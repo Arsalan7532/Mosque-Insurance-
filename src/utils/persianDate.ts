@@ -41,6 +41,45 @@ function pad2(n: number): string {
 }
 
 /**
+ * تبدیل امن رشته‌های تاریخ میلادی (ISO یا SQLite datetime('now')) به شیء Date
+ */
+export function parseDateSafe(input?: Date | string | null): Date | null {
+  if (!input) return null;
+  if (input instanceof Date) {
+    return isNaN(input.getTime()) ? null : new Date(input.getTime());
+  }
+
+  const trimmed = toEnglishDigits(String(input).trim());
+  if (!trimmed) return null;
+
+  // اگر تاریخ از قبل شمسی باشد، میلادی نیست
+  if (/^(1[34]\d{2})[\/\-]\d{1,2}[\/\-]\d{1,2}/.test(trimmed)) {
+    return null;
+  }
+
+  // خروجی SQLite datetime('now') به صورت YYYY-MM-DD HH:MM:SS (معمولاً UTC)
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(trimmed)) {
+    const asUtc = new Date(trimmed.replace(' ', 'T') + 'Z');
+    if (!isNaN(asUtc.getTime())) return asUtc;
+  }
+
+  // تاریخ ساده YYYY-MM-DD بدون ساعت
+  const dateOnlyMatch = trimmed.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (dateOnlyMatch) {
+    const gy = parseInt(dateOnlyMatch[1], 10);
+    const gm = parseInt(dateOnlyMatch[2], 10);
+    const gd = parseInt(dateOnlyMatch[3], 10);
+    if (gy >= 1900 && gm >= 1 && gm <= 12 && gd >= 1 && gd <= 31) {
+      return new Date(gy, gm - 1, gd, 12, 0, 0);
+    }
+  }
+
+  const normalized = trimmed.includes(' ') && !trimmed.includes('T') ? trimmed.replace(' ', 'T') : trimmed;
+  const parsed = new Date(normalized);
+  return isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
  * دریافت تاریخ امروز به صورت شمسی (مثال: ۱۴۰۵/۰۹/۰۵)
  */
 export function getTodayJalali(): string {
@@ -48,7 +87,7 @@ export function getTodayJalali(): string {
 }
 
 /**
- * تبدیل هر تاریخ (Date، ISO، SQLite datetime یا رشته شمسی موجود) به فرمت استاندارد شمسی با ارقام فارسی
+ * تبدیل هر تاریخ (Date، ISO، SQLite datetime یا رشته شمسی موجود) به فرمت استاندارد شمسی (فقط روز، ماه و سال)
  */
 export function formatToJalali(date?: Date | string | null, fallback?: string): string {
   if (!date) {
@@ -72,21 +111,8 @@ export function formatToJalali(date?: Date | string | null, fallback?: string): 
       return toPersianDigits(`${y}/${m}/${d}`);
     }
 
-    // تاریخ میلادی به صورت YYYY-MM-DD یا YYYY-MM-DD HH:MM:SS (خروجی SQLite)
-    const gregMatch = normalized.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
-    if (gregMatch) {
-      const gy = parseInt(gregMatch[1], 10);
-      const gm = parseInt(gregMatch[2], 10);
-      const gd = parseInt(gregMatch[3], 10);
-      if (gy >= 1900 && gm >= 1 && gm <= 12 && gd >= 1 && gd <= 31) {
-        const [jy, jm, jd] = gregorianToJalali(gy, gm, gd);
-        return toPersianDigits(`${jy}/${pad2(jm)}/${pad2(jd)}`);
-      }
-    }
-
-    // تلاش برای پارس با Date (جایگزینی فاصله با T برای سازگاری کامل مرورگرها)
-    const parsed = new Date(normalized.includes(' ') && !normalized.includes('T') ? normalized.replace(' ', 'T') : normalized);
-    if (!isNaN(parsed.getTime())) {
+    const parsed = parseDateSafe(normalized);
+    if (parsed) {
       const [jy, jm, jd] = gregorianToJalali(parsed.getFullYear(), parsed.getMonth() + 1, parsed.getDate());
       return toPersianDigits(`${jy}/${pad2(jm)}/${pad2(jd)}`);
     }
@@ -102,24 +128,58 @@ export function formatToJalali(date?: Date | string | null, fallback?: string): 
   return toPersianDigits(`${jy}/${pad2(jm)}/${pad2(jd)}`);
 }
 
+/**
+ * نمایش تاریخ شمسی به همراه ساعت و دقیقه (مثال: ۱۴۰۵/۰۹/۱۹ - ۱۵:۳۷)
+ */
 export function formatDateTimeJalali(date?: Date | string | null): string {
   if (!date) return '';
-  const d =
-    typeof date === 'string'
-      ? new Date(toEnglishDigits(date).replace(' ', 'T'))
-      : date;
 
-  if (isNaN(d.getTime())) return formatToJalali(date, '');
+  if (typeof date === 'string') {
+    const normalized = toEnglishDigits(date.trim());
+    // اگر از قبل به صورت شمسی + ساعت باشد
+    const jalaliWithTime = normalized.match(
+      /^(1[34]\d{2})[\/\-](\d{1,2})[\/\-](\d{1,2})(?:\s*[-–]?\s*|\s+)(\d{1,2}):(\d{2})/
+    );
+    if (jalaliWithTime) {
+      const y = jalaliWithTime[1];
+      const m = pad2(parseInt(jalaliWithTime[2], 10));
+      const day = pad2(parseInt(jalaliWithTime[3], 10));
+      const hh = pad2(parseInt(jalaliWithTime[4], 10));
+      const mm = pad2(parseInt(jalaliWithTime[5], 10));
+      return toPersianDigits(`${y}/${m}/${day} - ${hh}:${mm}`);
+    }
+  }
+
+  const d = parseDateSafe(date);
+  if (!d) return formatToJalali(date, '');
 
   const datePart = formatToJalali(d);
   const timePart = toPersianDigits(`${pad2(d.getHours())}:${pad2(d.getMinutes())}`);
-  return `${datePart} ${timePart}`;
+  return `${datePart} - ${timePart}`;
 }
 
 /**
- * تاریخ انقضا دقیقاً یکسال شمسی پس از تاریخ شروع
+ * افزودن تعداد مشخصی روز به یک تاریخ و دریافت خروجی شمسی (YYYY/MM/DD)
+ * مثال: +1 روز برای تاریخ شروع پس از تأییدیه ادمین، +365 روز برای تاریخ انقضا پس از روز تأیید
+ */
+export function addDaysJalali(dateInput?: Date | string | null, daysToAdd = 0): string {
+  const base = parseDateSafe(dateInput);
+  if (!base) {
+    return dateInput ? formatToJalali(dateInput) : '';
+  }
+  const shifted = new Date(base.getTime() + daysToAdd * 24 * 60 * 60 * 1000);
+  return formatToJalali(shifted);
+}
+
+/**
+ * تاریخ انقضا: ۳۶۵ روز پس از تاریخ تأیید/صدور
  */
 export function calculateExpiryDate(issueDateInput?: Date | string | null): string {
+  const base = parseDateSafe(issueDateInput);
+  if (base) {
+    return addDaysJalali(base, 365);
+  }
+
   if (typeof issueDateInput === 'string') {
     const normalized = toEnglishDigits(issueDateInput.trim());
     const jalaliMatch = normalized.match(/^(1[34]\d{2})[\/\-](\d{1,2})[\/\-](\d{1,2})/);
@@ -131,20 +191,7 @@ export function calculateExpiryDate(issueDateInput?: Date | string | null): stri
     }
   }
 
-  const base =
-    issueDateInput instanceof Date
-      ? new Date(issueDateInput.getTime())
-      : issueDateInput
-      ? new Date(toEnglishDigits(String(issueDateInput)).replace(' ', 'T'))
-      : new Date();
-
-  const validBase = isNaN(base.getTime()) ? new Date() : base;
-  const [jy, jm, jd] = gregorianToJalali(
-    validBase.getFullYear(),
-    validBase.getMonth() + 1,
-    validBase.getDate()
-  );
-  return toPersianDigits(`${jy + 1}/${pad2(jm)}/${pad2(jd)}`);
+  return addDaysJalali(new Date(), 365);
 }
 
 /**

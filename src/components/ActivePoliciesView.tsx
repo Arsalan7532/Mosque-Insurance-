@@ -10,13 +10,13 @@ import {
   PlusCircle,
   CheckCircle2,
   AlertTriangle,
-  QrCode,
   FileSignature,
   Clock,
   Info,
   CreditCard,
   CheckCircle,
   Download,
+  ExternalLink,
 } from 'lucide-react';
 import { formatToman, toPersianDigits } from '../utils/calculator';
 import { InsuranceRequest, EndorsementType, EndorsementRecord } from '../types/insurance';
@@ -53,6 +53,7 @@ export const ActivePoliciesView: React.FC<ActivePoliciesViewProps> = ({
       r.status === 'issued' ||
       r.status === 'issuing' ||
       r.status === 'paid' ||
+      r.status === 'payment_completed' ||
       Boolean(r.payment) ||
       Boolean(r.policyFileUrl)
   );
@@ -66,7 +67,7 @@ export const ActivePoliciesView: React.FC<ActivePoliciesViewProps> = ({
         attachedDocName.trim() || undefined
       );
       setSuccessMsg(
-        `درخواست الحاقیه برای بیمه‌نامه ${endorsementModal.policyNumber || 'مسجد'} ثبت گردید و در وضعیت «در انتظار بررسی و تأیید پشتیبانی» قرار گرفت.`
+        `درخواست الحاقیه برای پرونده با کد رهگیری ${toPersianDigits(endorsementModal.trackingCode)} ثبت گردید و در وضعیت «در انتظار بررسی و تأیید پشتیبانی» قرار گرفت.`
       );
       setEndorsementModal(null);
       setEndorsementText('');
@@ -86,7 +87,7 @@ export const ActivePoliciesView: React.FC<ActivePoliciesViewProps> = ({
               <span>کارتابل بیمه‌نامه‌های مساجد</span>
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              اسناد رسمی، وضعیت صدور بیمه‌نامه‌ها، گواهی‌های دارای بارکد اصالت و مدیریت الحاقیه‌ها
+              اسناد رسمی، وضعیت صدور بیمه‌نامه‌ها، جزئیات تعهدات و مدیریت الحاقیه‌ها
             </p>
           </div>
 
@@ -171,7 +172,7 @@ export const ActivePoliciesView: React.FC<ActivePoliciesViewProps> = ({
                         </span>
                       )}
                       <span className="text-xs text-slate-400">·</span>
-                      <span className="text-xs text-slate-500">
+                      <span className="text-xs text-slate-500 font-mono">
                         {isIssued
                           ? `تاریخ صدور: ${policy.policyIssueDate || 'تأیید شده'}`
                           : 'وضعیت: در انتظار صدور و بارگذاری فایل توسط کارشناس'}
@@ -187,9 +188,9 @@ export const ActivePoliciesView: React.FC<ActivePoliciesViewProps> = ({
                     {policy.policyFileUrl ? (
                       <a
                         href={policy.policyFileUrl}
-                        download={policy.policyFileName || `bimeh-nameh-${policy.mosque.mosque_name}.pdf`}
+                        download={policy.policyFileName || `bimeh-nameh-${policy.trackingCode}.pdf`}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="flex items-center gap-1.5 px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-xs font-bold transition shadow-xs"
                       >
                         <Download className="w-4 h-4 text-amber-300" />
@@ -210,18 +211,18 @@ export const ActivePoliciesView: React.FC<ActivePoliciesViewProps> = ({
                       className="flex items-center gap-1.5 px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold transition shadow-xs"
                     >
                       <Printer className="w-4 h-4 text-amber-300" />
-                      <span>{isIssued ? 'مشاهده و چاپ گواهی' : 'پیش‌نمایش گواهی'}</span>
+                      <span>مشاهده جزئیات بیمه نامه</span>
                     </button>
 
-                    {isIssued ? (
-                      <button
-                        onClick={() => setEndorsementModal(policy)}
-                        className="flex items-center gap-1.5 px-3 py-2 border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-medium transition"
-                      >
-                        <FileSignature className="w-4 h-4" />
-                        <span>درخواست الحاقیه</span>
-                      </button>
-                    ) : (
+                    <button
+                      onClick={() => setEndorsementModal(policy)}
+                      className="flex items-center gap-1.5 px-3 py-2 border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 rounded-xl text-xs font-bold transition"
+                    >
+                      <FileSignature className="w-4 h-4 text-amber-700" />
+                      <span>درخواست الحاقیه</span>
+                    </button>
+
+                    {!isIssued && (
                       <button
                         onClick={() => setActiveView('tracking')}
                         className="flex items-center gap-1.5 px-3 py-2 border border-slate-200 text-slate-600 hover:bg-slate-50 rounded-xl text-xs transition"
@@ -235,23 +236,51 @@ export const ActivePoliciesView: React.FC<ActivePoliciesViewProps> = ({
 
                 {/* Policy File Callout if Uploaded or Pending */}
                 {policy.policyFileUrl ? (
-                  <div className="p-3 bg-emerald-50/80 border border-emerald-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-emerald-950">
-                    <div className="flex items-center gap-2">
-                      <FileText className="w-4 h-4 text-emerald-800 shrink-0" />
-                      <span>
+                  <div className="p-3.5 bg-emerald-50/80 border border-emerald-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-950">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {(/\.(png|jpe?g|webp)(\?.*)?$/i.test(policy.policyFileUrl) ||
+                        policy.policyFileUrl.startsWith('data:image/')) ? (
+                        <a
+                          href={policy.policyFileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="shrink-0 block w-12 h-12 rounded-lg overflow-hidden border border-emerald-300 bg-white"
+                          title="مشاهده تصویر کامل بیمه‌نامه رسمی"
+                        >
+                          <img
+                            src={policy.policyFileUrl}
+                            alt="تصویر بیمه‌نامه رسمی"
+                            className="w-full h-full object-cover"
+                          />
+                        </a>
+                      ) : (
+                        <FileText className="w-5 h-5 text-emerald-800 shrink-0" />
+                      )}
+                      <span className="leading-relaxed">
                         فایل رسمی بیمه‌نامه با نام <b className="font-mono">{policy.policyFileName || 'بیمه‌نامه-رسمی.pdf'}</b> توسط کارشناس بارگذاری و تأیید گردیده است.
                       </span>
                     </div>
-                    <a
-                      href={policy.policyFileUrl}
-                      download={policy.policyFileName || `bimeh-nameh.pdf`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-bold underline text-emerald-900 hover:text-emerald-700 flex items-center gap-1 shrink-0"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>دانلود مستقیم فایل</span>
-                    </a>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <a
+                        href={policy.policyFileUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bold text-emerald-900 hover:text-emerald-700 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-200"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        <span>مشاهده فایل</span>
+                      </a>
+                      <a
+                        href={policy.policyFileUrl}
+                        download={policy.policyFileName || `bimeh-nameh-${policy.trackingCode}.pdf`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-bold text-white bg-emerald-800 hover:bg-emerald-900 flex items-center gap-1 px-3 py-1.5 rounded-lg"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>دانلود فایل</span>
+                      </a>
+                    </div>
                   </div>
                 ) : (
                   <div className="p-3.5 bg-amber-50/80 border border-amber-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
@@ -270,23 +299,25 @@ export const ActivePoliciesView: React.FC<ActivePoliciesViewProps> = ({
                 {/* Grid of Details */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs bg-slate-50/70 p-4 rounded-xl border border-slate-200">
                   <div>
-                    <span className="text-slate-500 block mb-1">شماره بیمه‌نامه رسمی</span>
+                    <span className="text-slate-500 block mb-1">کد رهگیری پرونده</span>
                     <span className="font-mono font-bold text-slate-900 text-sm">
-                      {isIssued && policy.policyNumber ? policy.policyNumber : 'در حال صدور'}
+                      {toPersianDigits(policy.trackingCode)}
                     </span>
                   </div>
 
                   <div>
-                    <span className="text-slate-500 block mb-1">کد رهگیری پرونده</span>
+                    <span className="text-slate-500 block mb-1">تاریخ ثبت درخواست</span>
                     <span className="font-mono font-medium text-slate-800">
-                      {policy.trackingCode}
+                      {policy.createdAt}
                     </span>
                   </div>
 
                   <div>
                     <span className="text-slate-500 block mb-1">تاریخ انقضای اعتبار</span>
                     <span className="font-mono font-bold text-emerald-800">
-                      {isIssued ? policy.policyExpiryDate : 'یک‌ساله پس از تأیید صدور'}
+                      {isIssued && policy.policyExpiryDate
+                        ? policy.policyExpiryDate
+                        : '۳۶۵ روز پس از تأیید کارشناس'}
                     </span>
                   </div>
 
@@ -486,7 +517,9 @@ export const ActivePoliciesView: React.FC<ActivePoliciesViewProps> = ({
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-xl border border-slate-200 text-right">
             <div className="font-bold text-slate-900 text-base flex items-center gap-2 border-b border-slate-100 pb-3">
               <FileSignature className="w-5 h-5 text-emerald-800" />
-              <span>ثبت درخواست الحاقیه بیمه‌نامه {endorsementModal.policyNumber}</span>
+              <span>
+                ثبت درخواست الحاقیه پرونده با کد رهگیری {toPersianDigits(endorsementModal.trackingCode)}
+              </span>
             </div>
 
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2 leading-relaxed">

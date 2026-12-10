@@ -41,8 +41,8 @@ export const TrackingStatusView: React.FC<TrackingStatusViewProps> = ({ onOpenCe
     const query = searchQuery.trim().toLowerCase();
     return (
       r.trackingCode.toLowerCase().includes(query) ||
-      r.mosque.mosque_name.toLowerCase().includes(query) ||
-      (r.policyNumber && r.policyNumber.includes(query))
+      toPersianDigits(r.trackingCode).includes(query) ||
+      r.mosque.mosque_name.toLowerCase().includes(query)
     );
   });
 
@@ -78,7 +78,13 @@ export const TrackingStatusView: React.FC<TrackingStatusViewProps> = ({ onOpenCe
 
   const getStepState = (stepStatus: RequestStatus, currentStatus: RequestStatus) => {
     const order: RequestStatus[] = ['pending_review', 'paid', 'issuing', 'issued'];
-    const currentIndex = order.indexOf(currentStatus === 'approved' ? 'pending_review' : currentStatus);
+    const normalizedCurrent: RequestStatus =
+      currentStatus === 'approved'
+        ? 'pending_review'
+        : currentStatus === 'payment_completed'
+        ? 'issuing'
+        : currentStatus;
+    const currentIndex = order.indexOf(normalizedCurrent);
     const stepIndex = order.indexOf(stepStatus);
 
     if (currentStatus === 'action_required' && stepStatus === 'pending_review') {
@@ -151,15 +157,17 @@ export const TrackingStatusView: React.FC<TrackingStatusViewProps> = ({ onOpenCe
                         {req.mosque.mosque_name}
                       </span>
                       <span className="font-mono text-[11px] text-emerald-800 font-bold bg-white px-2 py-0.5 rounded border border-emerald-200">
-                        {req.trackingCode}
+                        {toPersianDigits(req.trackingCode)}
                       </span>
                     </div>
 
                     <div className="flex items-center justify-between text-[11px] text-slate-500">
-                      <span>تاریخ ثبت: {req.createdAt}</span>
+                      <span className="font-mono">تاریخ ثبت: {req.createdAt}</span>
                       <span className="font-semibold text-slate-800">
                         {req.status === 'issued'
                           ? 'بیمه‌نامه فعال'
+                          : req.status === 'paid' || req.status === 'issuing' || req.status === 'payment_completed'
+                          ? 'پرداخت شده · در صف صدور'
                           : req.status === 'approved'
                           ? 'تأیید شده'
                           : req.status === 'action_required'
@@ -181,10 +189,13 @@ export const TrackingStatusView: React.FC<TrackingStatusViewProps> = ({ onOpenCe
             <div className="bg-white p-6 rounded-2xl border border-slate-200 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-100 pb-4">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-slate-500">کد رهگیری رسمی:</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-slate-500">کد رهگیری پرونده:</span>
                     <span className="font-mono font-bold text-emerald-900 text-sm bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
-                      {activeRequest.trackingCode}
+                      {toPersianDigits(activeRequest.trackingCode)}
+                    </span>
+                    <span className="text-[11px] text-slate-500 font-mono">
+                      · تاریخ ثبت: {activeRequest.createdAt}
                     </span>
                   </div>
                   <h2 className="text-lg font-bold text-slate-900 mt-1">
@@ -197,7 +208,7 @@ export const TrackingStatusView: React.FC<TrackingStatusViewProps> = ({ onOpenCe
                   {activeRequest.policyFileUrl && (
                     <a
                       href={activeRequest.policyFileUrl}
-                      download={activeRequest.policyFileName || `Bimeh_${activeRequest.policyNumber || 'Official'}.pdf`}
+                      download={activeRequest.policyFileName || `Bimeh_${activeRequest.trackingCode}.pdf`}
                       className="flex items-center gap-2 px-4 py-2 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-xs font-bold transition shadow-xs"
                     >
                       <Download className="w-4 h-4" />
@@ -211,8 +222,16 @@ export const TrackingStatusView: React.FC<TrackingStatusViewProps> = ({ onOpenCe
                       className="flex items-center gap-2 px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold transition shadow-xs"
                     >
                       <ShieldCheck className="w-4 h-4 text-amber-300" />
-                      <span>مشاهده گواهی آنلاین</span>
+                      <span>مشاهده جزئیات بیمه نامه</span>
                     </button>
+                  ) : activeRequest.status === 'paid' ||
+                    activeRequest.status === 'issuing' ||
+                    activeRequest.status === 'payment_completed' ||
+                    Boolean(activeRequest.payment) ? (
+                    <span className="flex items-center gap-2 px-3.5 py-2 bg-blue-100 text-blue-900 rounded-xl text-xs font-bold border border-blue-300">
+                      <Clock className="w-4 h-4 text-blue-700 animate-spin" />
+                      <span>پرونده پرداخت شده و در صف صدور کارشناس است</span>
+                    </span>
                   ) : activeRequest.status === 'approved' ? (
                     <button
                       onClick={() => setActiveView('payment')}
@@ -221,11 +240,6 @@ export const TrackingStatusView: React.FC<TrackingStatusViewProps> = ({ onOpenCe
                       <CreditCard className="w-4 h-4" />
                       <span>پرداخت حق بیمه ({formatToman(activeRequest.finalTotal)})</span>
                     </button>
-                  ) : activeRequest.status === 'paid' || activeRequest.status === 'issuing' ? (
-                    <span className="flex items-center gap-2 px-3.5 py-2 bg-blue-100 text-blue-900 rounded-xl text-xs font-bold border border-blue-300">
-                      <Clock className="w-4 h-4 text-blue-700 animate-spin" />
-                      <span>پرونده پرداخت شده و در صف صدور کارشناس است</span>
-                    </span>
                   ) : (
                     <button
                       onClick={() => setActiveView('coverage')}
@@ -348,14 +362,15 @@ export const TrackingStatusView: React.FC<TrackingStatusViewProps> = ({ onOpenCe
                         {activeRequest.policyFileName || 'فایل رسمی بیمه‌نامه مسجد.pdf'}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-0.5">
-                        بارگذاری شده توسط کارشناس ارزیاب اوقاف و بیمه • شماره سریال: {activeRequest.policyNumber || 'معتبر'}
+                        بارگذاری شده توسط کارشناس ارزیاب اوقاف و بیمه • کد رهگیری:{' '}
+                        {toPersianDigits(activeRequest.trackingCode)}
                       </div>
                     </div>
                   </div>
 
                   <a
                     href={activeRequest.policyFileUrl}
-                    download={activeRequest.policyFileName || `Bimeh_${activeRequest.policyNumber || 'Official'}.pdf`}
+                    download={activeRequest.policyFileName || `Bimeh_${activeRequest.trackingCode}.pdf`}
                     className="flex items-center justify-center gap-2 px-4 py-2 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl font-bold transition shadow-xs shrink-0"
                   >
                     <Download className="w-4 h-4 text-amber-300" />

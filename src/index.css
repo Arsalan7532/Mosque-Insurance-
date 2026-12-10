@@ -8,6 +8,38 @@
   }
 }
 
+@keyframes announcement-marquee-rtl {
+  0% {
+    transform: translate3d(-50%, 0, 0);
+  }
+  100% {
+    transform: translate3d(0%, 0, 0);
+  }
+}
+
+.announcement-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: announcement-marquee-rtl 28s linear infinite;
+}
+
+.announcement-marquee-short {
+  animation-duration: 20s;
+}
+
+.announcement-marquee-medium {
+  animation-duration: 28s;
+}
+
+.announcement-marquee-long {
+  animation-duration: 38s;
+}
+
+.announcement-marquee-wrap:hover .announcement-marquee-track {
+  animation-play-state: paused;
+}
+
 @media print {
   body {
     background-color: white !important;

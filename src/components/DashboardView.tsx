@@ -115,7 +115,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {activePolicy?.policyFileUrl && (
               <a
                 href={activePolicy.policyFileUrl}
-                download={activePolicy.policyFileName || `Bimeh_${activePolicy.policyNumber || 'Official'}.pdf`}
+                download={activePolicy.policyFileName || `Bimeh_${activePolicy.trackingCode}.pdf`}
                 className="flex items-center gap-2 px-4 py-2.5 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-sm font-semibold transition-colors shadow-xs"
               >
                 <Download className="w-4 h-4" />
@@ -123,13 +123,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </a>
             )}
 
-            {isCurrentActive && activePolicy ? (
+            {activePolicy?.status === 'issued' ? (
               <button
                 onClick={() => onOpenCertificate(activePolicy.id)}
                 className="flex items-center gap-2 px-5 py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-sm font-semibold transition-colors shadow-xs"
               >
                 <ShieldCheck className="w-4 h-4 text-amber-300" />
-                <span>مشاهده و چاپ گواهی</span>
+                <span>مشاهده جزئیات بیمه نامه</span>
+              </button>
+            ) : isCurrentActive ||
+              mosqueRequest?.status === 'paid' ||
+              mosqueRequest?.status === 'issuing' ||
+              mosqueRequest?.status === 'payment_completed' ? (
+              <button
+                onClick={() => setActiveView('policies')}
+                className="flex items-center gap-2 px-5 py-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-sm font-semibold transition-colors shadow-xs"
+              >
+                <Clock className="w-4 h-4 text-amber-300" />
+                <span>در صف صدور · مدیریت الحاقیه</span>
               </button>
             ) : mosqueRequest?.status === 'approved' ? (
               <button
@@ -138,14 +149,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               >
                 <CreditCard className="w-4 h-4" />
                 <span>پرداخت و صدور آنی</span>
-              </button>
-            ) : mosqueRequest?.status === 'paid' || mosqueRequest?.status === 'issuing' ? (
-              <button
-                onClick={() => setActiveView('tracking')}
-                className="flex items-center gap-2 px-5 py-2.5 bg-blue-900 hover:bg-blue-800 text-white rounded-xl text-sm font-semibold transition-colors shadow-xs"
-              >
-                <Clock className="w-4 h-4 text-amber-300" />
-                <span>پیگیری صدور پرونده</span>
               </button>
             ) : (
               <button
@@ -180,7 +183,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="flex items-center gap-3">
             {mosqueRequest && (
               <span className="font-mono text-slate-700 font-medium">
-                کد رهگیری: {mosqueRequest.trackingCode}
+                کد رهگیری: {toPersianDigits(mosqueRequest.trackingCode)}
               </span>
             )}
             <button
@@ -309,23 +312,31 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
             <h2 className="text-lg font-bold text-slate-900 mb-2">
-              بیمه‌نامه و گواهی رسمی
+              بیمه‌نامه و جزئیات تعهدات
             </h2>
             <p className="text-xs text-slate-500 mb-4 leading-relaxed">
-              صدور گواهی رسمی ممهور با QR کد استعلام بیمه مرکزی، تسویه و صدور الحاقیه.
+              مشاهده جزئیات بیمه‌نامه، دریافت فایل رسمی بارگذاری‌شده، تسویه و صدور الحاقیه.
             </p>
 
             <div className="space-y-2 border-t border-slate-100 pt-3 text-xs text-slate-600">
               <div className="flex justify-between">
                 <span>وضعیت پوشش:</span>
                 <span className={`font-bold ${isCurrentActive ? 'text-emerald-700' : 'text-amber-700'}`}>
-                  {isCurrentActive ? 'دارای بیمه‌نامه فعال' : 'در جریان پیگیری'}
+                  {activePolicy?.status === 'issued'
+                    ? 'دارای بیمه‌نامه فعال'
+                    : isCurrentActive
+                    ? 'پرداخت شده · در صف صدور'
+                    : 'در جریان پیگیری'}
                 </span>
               </div>
               <div className="flex justify-between">
-                <span>شماره سریال رسمی:</span>
+                <span>کد رهگیری پرونده:</span>
                 <span className="font-mono text-slate-800">
-                  {activePolicy?.policyNumber || 'هنوز صادر نشده'}
+                  {activePolicy?.trackingCode
+                    ? toPersianDigits(activePolicy.trackingCode)
+                    : mosqueRequest?.trackingCode
+                    ? toPersianDigits(mosqueRequest.trackingCode)
+                    : 'هنوز ثبت نشده'}
                 </span>
               </div>
               <div className="flex justify-between">
@@ -336,7 +347,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </div>
               <div className="flex justify-between">
                 <span>امکان ثبت الحاقیه:</span>
-                <span className="text-slate-800 font-medium">فعال در پرتال</span>
+                <span className="text-slate-800 font-medium">
+                  {isCurrentActive ? 'فعال پس از پرداخت' : 'فعال پس از پرداخت حق بیمه'}
+                </span>
               </div>
             </div>
           </div>
@@ -345,34 +358,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             {activePolicy?.policyFileUrl ? (
               <a
                 href={activePolicy.policyFileUrl}
-                download={activePolicy.policyFileName || `Bimeh_${activePolicy.policyNumber || 'Official'}.pdf`}
+                download={activePolicy.policyFileName || `Bimeh_${activePolicy.trackingCode}.pdf`}
                 className="w-full py-2.5 px-4 bg-blue-700 hover:bg-blue-800 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition shadow-xs text-center"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>دریافت فایل بارگذاری‌شده بیمه‌نامه</span>
               </a>
-            ) : (mosqueRequest?.status === 'issuing' || mosqueRequest?.status === 'paid') ? (
+            ) : (isCurrentActive && activePolicy?.status !== 'issued') ? (
               <div className="w-full py-2 px-3 bg-amber-50 text-amber-900 border border-amber-300 font-semibold text-xs rounded-xl flex items-center justify-center gap-2 text-center">
                 <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
                 <span>دانلود فایل بیمه‌نامه: منتظر صدور بیمه نامه باشید</span>
               </div>
             ) : null}
 
-            {isCurrentActive && activePolicy ? (
+            {activePolicy?.status === 'issued' ? (
               <button
                 onClick={() => onOpenCertificate(activePolicy.id)}
                 className="w-full py-2.5 px-4 bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition shadow-xs"
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>مشاهده و چاپ گواهی رسمی</span>
+                <span>مشاهده جزئیات بیمه نامه</span>
               </button>
-            ) : mosqueRequest?.status === 'paid' || mosqueRequest?.status === 'issuing' ? (
+            ) : isCurrentActive ? (
               <button
-                onClick={() => setActiveView('tracking')}
+                onClick={() => setActiveView('policies')}
                 className="w-full py-2.5 px-4 bg-blue-900 hover:bg-blue-800 text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition shadow-xs"
               >
                 <Clock className="w-3.5 h-3.5 text-amber-300" />
-                <span>پرونده در نوبت صدور و بارگذاری فایل</span>
+                <span>در صف صدور · ثبت الحاقیه در بیمه های من</span>
               </button>
             ) : (
               <button

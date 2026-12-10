@@ -15,7 +15,7 @@ import {
   EndorsementType,
 } from '../types/insurance';
 import { calculateBasePrice, calculateCoverages } from '../utils/calculator';
-import { getTodayJalali } from '../utils/persianDate';
+import { getTodayJalali, formatToJalali, formatDateTimeJalali, addDaysJalali } from '../utils/persianDate';
 import { parseCurrentRoute, navigateTo, DJANGO_PATHS } from '../utils/router';
 import { apiFetch, ensureCsrfToken, setCsrfToken, setAuthToken } from '../utils/api';
 
@@ -63,7 +63,7 @@ interface PortalContextType {
     mosqueId: string,
     coverage: InsuranceCoverage,
     submitRequest?: boolean
-  ) => Promise<{ ok: boolean; insuranceId?: string }>;
+  ) => Promise<{ ok: boolean; insuranceId?: string; trackingCode?: string }>;
 
   submitInsuranceRequest: (mosqueId: string, coverageOverride?: InsuranceCoverage) => Promise<string>;
   uploadDocument: (requestId: string, doc: Omit<InsuranceDocument, 'id' | 'uploadedAt' | 'status'>) => void;
@@ -352,9 +352,32 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           const basePrice = calculateBasePrice(bldg);
           const { details, coverageTotal, finalTotal } = calculateCoverages(basePrice, cov);
 
+          const createdAtJalali = ins.created_at
+            ? formatDateTimeJalali(ins.created_at)
+            : formatDateTimeJalali(new Date());
+          const updatedAtJalali = ins.updated_at
+            ? formatDateTimeJalali(ins.updated_at)
+            : createdAtJalali;
+          const issuedAtRaw = ins.issued_at || null;
+          const policyIssueDate = issuedAtRaw ? formatToJalali(issuedAtRaw) : undefined;
+          const policyStartDate = ins.start_date_jalali
+            ? formatToJalali(ins.start_date_jalali)
+            : issuedAtRaw
+            ? addDaysJalali(issuedAtRaw, 1)
+            : undefined;
+          const policyExpiryDate = ins.valid_until_jalali
+            ? formatToJalali(ins.valid_until_jalali)
+            : issuedAtRaw
+            ? addDaysJalali(issuedAtRaw, 365)
+            : ins.valid_until
+            ? formatToJalali(ins.valid_until)
+            : undefined;
+
           return {
             id: `req-${ins.id}`,
-            trackingCode: ins.tracking_code || `MQ-1403-${Number(ins.id) + 1000}`,
+            trackingCode: ins.tracking_code
+              ? String(ins.tracking_code)
+              : String(1_000_000 + Number(ins.id || 0)),
             userId: String(ins.signup_id),
             mosqueId: mId,
             status: (ins.status || 'pending_review') as RequestStatus,
@@ -362,7 +385,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               {
                 status: ins.status || 'pending_review',
                 title: ins.status === 'issued' ? 'بیمه‌نامه رسمی فعال' : 'درخواست ثبت شده در سامانه',
-                timestamp: ins.created_at ? String(ins.created_at).split('T')[0] : getTodayJalali(),
+                timestamp: createdAtJalali,
                 comment: 'پرونده ثبت شده در سامانه جامع مساجد',
                 author: 'سیستم ثبت مرکزی',
               },
@@ -378,12 +401,23 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             coverageTotal,
             finalTotal: Number(ins.premium_quote) || finalTotal,
             documents: [],
-            createdAt: ins.created_at ? String(ins.created_at).split('T')[0] : getTodayJalali(),
-            updatedAt: ins.created_at ? String(ins.created_at).split('T')[0] : getTodayJalali(),
-            policyNumber: ins.policy_number || (ins.status === 'issued' ? `۱۲/۱۴۰۳/${ins.id}8421` : undefined),
-            policyIssueDate: ins.issued_at ? String(ins.issued_at).split('T')[0] : undefined,
-            policyExpiryDate: ins.valid_until ? String(ins.valid_until).split('T')[0] : undefined,
-            policyFileUrl: ins.policy_image || undefined,
+            createdAt: createdAtJalali,
+            updatedAt: updatedAtJalali,
+            policyIssueDate,
+            policyStartDate,
+            policyExpiryDate,
+            policyFileUrl: (() => {
+              const rawUrl = typeof ins.policy_image === 'string' ? ins.policy_image.trim() : '';
+              if (!rawUrl) return undefined;
+              if (
+                (rawUrl.startsWith('/') && !rawUrl.startsWith('//')) ||
+                /^https?:\/\//i.test(rawUrl) ||
+                /^data:(application\/pdf|image\/(png|jpeg|jpg|webp));base64,/i.test(rawUrl)
+              ) {
+                return rawUrl;
+              }
+              return undefined;
+            })(),
             policyFileName: ins.policy_file_name || (ins.policy_image ? 'بیمه‌نامه-رسمی-مسجد.pdf' : undefined),
           };
         });
@@ -406,10 +440,17 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const unreadNotificationCount = notifications.filter((n) => !n.isRead).length;
 
+  const isPaidOrIssuedStatus = (req: InsuranceRequest): boolean =>
+    req.status === 'paid' ||
+    req.status === 'issuing' ||
+    req.status === 'payment_completed' ||
+    req.status === 'issued' ||
+    Boolean(req.payment);
+
   const hasActivePolicy = useCallback(
     (mosqueId: string): boolean => {
       if (!mosqueId) return false;
-      return requests.some((r) => r.mosqueId === mosqueId && r.status === 'issued');
+      return requests.some((r) => r.mosqueId === mosqueId && isPaidOrIssuedStatus(r));
     },
     [requests]
   );
@@ -419,7 +460,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!mosqueId) return undefined;
       return (
         requests.find((r) => r.mosqueId === mosqueId && r.status === 'issued') ||
-        requests.find((r) => r.mosqueId === mosqueId && (r.status === 'issuing' || r.status === 'paid'))
+        requests.find((r) => r.mosqueId === mosqueId && isPaidOrIssuedStatus(r))
       );
     },
     [requests]
@@ -648,8 +689,16 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     mosqueId: string,
     cData: InsuranceCoverage,
     submitRequest = false
-  ): Promise<{ ok: boolean; insuranceId?: string }> => {
+  ): Promise<{ ok: boolean; insuranceId?: string; trackingCode?: string }> => {
     if (!currentUser || !mosqueId) return { ok: false };
+
+    if (hasActivePolicy(mosqueId)) {
+      showFlash(
+        'warning',
+        'حق بیمه این مسجد پرداخت شده و پرونده در صف صدور یا فعال است. امکان افزودن پوشش جدید وجود ندارد؛ برای تغییرات از بخش الحاقیه اقدام فرمایید.'
+      );
+      return { ok: false };
+    }
 
     setCoverages((prev) => ({ ...prev, [mosqueId]: cData }));
 
@@ -676,6 +725,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return {
         ok: true,
         insuranceId: result.insuranceId ? String(result.insuranceId) : undefined,
+        trackingCode: result.trackingCode ? String(result.trackingCode) : undefined,
       };
     } catch (e) {
       console.error('Save coverage error:', e);
@@ -705,10 +755,10 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const { details, coverageTotal, finalTotal } = calculateCoverages(basePrice, cov);
 
     const dbInsId = saveRes.insuranceId;
-    const trackingCode = dbInsId
-      ? `MQ-1403-${Number(dbInsId) + 1000}`
-      : `MQ-1403-${Math.floor(1000 + Math.random() * 9000)}`;
+    const trackingCode =
+      saveRes.trackingCode || String(Math.floor(1_000_000 + Math.random() * 9_000_000));
     const newReqId = dbInsId ? `req-${dbInsId}` : `req-${Date.now()}`;
+    const nowDateTime = formatDateTimeJalali(new Date());
 
     const newRequest: InsuranceRequest = {
       id: newReqId,
@@ -720,7 +770,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         {
           status: 'pending_review',
           title: 'ثبت و ارسال پرونده به کارشناس',
-          timestamp: getTodayJalali(),
+          timestamp: nowDateTime,
           comment: 'اطلاعات مسجد، خادمین، بنا و سقف پوشش‌ها در سامانه ثبت شد.',
           author: currentUser.fullName,
         },
@@ -736,8 +786,8 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       coverageTotal,
       finalTotal,
       documents: requests.find((r) => r.mosqueId === mosqueId)?.documents || [],
-      createdAt: getTodayJalali(),
-      updatedAt: getTodayJalali(),
+      createdAt: nowDateTime,
+      updatedAt: nowDateTime,
     };
 
     setRequests((prev) => [newRequest, ...prev.filter((r) => r.mosqueId !== mosqueId)]);
@@ -900,7 +950,7 @@ export const PortalProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const currentEndorsements = r.endorsements || [];
         const endorsementNumber =
           status === 'approved'
-            ? `الحاقیه ${currentEndorsements.filter((e) => e.status === 'approved').length + 1} - ${r.policyNumber || r.trackingCode}`
+            ? `الحاقیه ${currentEndorsements.filter((e) => e.status === 'approved').length + 1} - ${r.trackingCode}`
             : undefined;
 
         const updatedEndorsements = currentEndorsements.map((e) =>

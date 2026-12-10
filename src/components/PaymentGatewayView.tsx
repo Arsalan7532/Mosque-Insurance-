@@ -26,6 +26,8 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ onPaymen
     coverages,
     requests,
     processPayment,
+    hasActivePolicy,
+    getActivePolicy,
     navigate,
   } = usePortal();
 
@@ -81,6 +83,17 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ onPaymen
   }
 
   const mosqueRequest = requests.find((r) => r.mosqueId === selectedMosqueId) || requests[0];
+  const paidOrIssuedPolicy = getActivePolicy(selectedMosqueId);
+  const isAlreadyPaid =
+    hasActivePolicy(selectedMosqueId) ||
+    Boolean(
+      mosqueRequest &&
+        (mosqueRequest.status === 'paid' ||
+          mosqueRequest.status === 'issuing' ||
+          mosqueRequest.status === 'payment_completed' ||
+          mosqueRequest.status === 'issued' ||
+          Boolean(mosqueRequest.payment))
+    );
 
   const [cardNumber, setCardNumber] = useState('6037-9918-4521-8934');
   const [cvv2, setCvv2] = useState('482');
@@ -92,6 +105,49 @@ export const PaymentGatewayView: React.FC<PaymentGatewayViewProps> = ({ onPaymen
   const [isProcessing, setIsProcessing] = useState(false);
   const [paymentDone, setPaymentDone] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  if (isAlreadyPaid && !paymentDone) {
+    const targetPolicy = paidOrIssuedPolicy || mosqueRequest;
+    const isIssued = targetPolicy?.status === 'issued';
+    return (
+      <div className="max-w-2xl mx-auto p-6 sm:p-8 bg-white rounded-2xl border border-emerald-200 text-center space-y-5 shadow-xs">
+        <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center justify-center mx-auto">
+          <CheckCircle2 className="w-7 h-7" />
+        </div>
+        <div className="space-y-2">
+          <h2 className="text-lg font-bold text-slate-900">
+            {isIssued
+              ? 'بیمه‌نامه این مسجد صادر و فعال است'
+              : 'حق بیمه این مسجد پرداخت شده و پرونده در صف صدور است'}
+          </h2>
+          <p className="text-xs text-slate-600 leading-relaxed max-w-lg mx-auto">
+            امکان پرداخت مجدد یا افزودن پوشش جدید برای این بیمه‌نامه وجود ندارد. در صورت نیاز به هرگونه تغییر، می‌توانید از بخش الحاقیه اقدام فرمایید.
+          </p>
+          {targetPolicy?.trackingCode && (
+            <div className="inline-block text-xs font-mono font-bold text-emerald-900 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg">
+              کد رهگیری پرونده: {toPersianDigits(targetPolicy.trackingCode)}
+            </div>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+          <button
+            type="button"
+            onClick={() => navigate('/insurance/myinsurance/')}
+            className="px-5 py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white rounded-xl text-xs font-bold transition"
+          >
+            رفتن به بیمه های من و درخواست الحاقیه
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/insurance/tracking/', { mosque_id: selectedMosqueId })}
+            className="px-4 py-2.5 border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold transition"
+          >
+            پیگیری وضعیت پرونده
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const finalAmount = mosqueRequest?.finalTotal || 5795000;
 

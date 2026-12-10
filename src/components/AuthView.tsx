@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 
 import { apiFetch, setCsrfToken, setAuthToken } from '../utils/api';
+import { LoginAnnouncementTicker } from './LoginAnnouncementTicker';
+import { LoginBannerSlider } from './LoginBannerSlider';
 
 interface AuthViewProps {
   initialMode?: 'login' | 'signin';
@@ -106,7 +108,8 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login', onSuc
   };
 
   return (
-    <div className="min-h-[80vh] flex items-center justify-center p-4">
+    <div className="w-full flex flex-col items-center justify-start gap-3 sm:gap-4 pt-0 pb-4">
+      <LoginAnnouncementTicker />
       <div className="w-full max-w-md bg-white rounded-3xl shadow-xl border border-slate-200 overflow-hidden">
         {/* Banner */}
         <div className="bg-gradient-to-l from-emerald-900 to-emerald-800 p-6 text-white text-center relative">
@@ -283,6 +286,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ initialMode = 'login', onSuc
           </form>
         </div>
       </div>
+      <LoginBannerSlider />
     </div>
   );
 };

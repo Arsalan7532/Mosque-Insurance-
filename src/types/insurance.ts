@@ -135,7 +135,7 @@ export interface PaymentRecord {
 
 export interface InsuranceRequest {
   id: string;
-  trackingCode: string; // e.g. "MQ-1403-7281"
+  trackingCode: string; // کد رهگیری عددی یکتا (۷ رقمی)
   userId: string;
   mosqueId: string;
   status: RequestStatus;
@@ -162,9 +162,9 @@ export interface InsuranceRequest {
   createdAt: string;
   updatedAt: string;
   payment?: PaymentRecord;
-  policyNumber?: string; // e.g. "۱۲/۱۴۰۳/۹۸۲۳۱"
-  policyIssueDate?: string;
-  policyExpiryDate?: string;
+  policyIssueDate?: string; // تاریخ تأیید و صدور (فقط روز، ماه و سال شمسی)
+  policyStartDate?: string; // تاریخ شروع اعتبار (۱ روز پس از تأییدیه ادمین)
+  policyExpiryDate?: string; // تاریخ انقضای اعتبار (۳۶۵ روز پس از روز تأیید)
   
   // Official Policy File uploaded by Admin/Auditor
   policyFileUrl?: string; // base64 or file URL

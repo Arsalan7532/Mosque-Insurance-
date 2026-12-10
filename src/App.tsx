@@ -44,7 +44,7 @@ const MainPortalContent: React.FC = () => {
   if (!currentUser) {
     const isSignin = currentPath === DJANGO_PATHS.signin;
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center py-10 px-4">
+      <div className="min-h-screen bg-slate-50 flex flex-col justify-start items-center pt-3 sm:pt-5 pb-8 px-3 sm:px-4">
         <AuthView initialMode={isSignin ? 'signin' : 'login'} />
       </div>
     );
