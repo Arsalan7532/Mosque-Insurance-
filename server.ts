@@ -29,6 +29,8 @@ db.exec(`
     password TEXT NOT NULL,
     email TEXT UNIQUE NOT NULL,
     is_staff INTEGER DEFAULT 0,
+    is_superuser INTEGER DEFAULT 0,
+    admin_sections TEXT DEFAULT '[]',
     role TEXT DEFAULT 'user'
   );
 
@@ -118,7 +120,6 @@ db.exec(`
     signup_id INTEGER NOT NULL,
     coverage_id INTEGER NOT NULL,
     tracking_code TEXT,
-    policy_number TEXT,
     premium_quote INTEGER,
     status TEXT DEFAULT 'pending_review',
     policy_image TEXT,
@@ -132,6 +133,24 @@ db.exec(`
     endorsement_notes TEXT,
     created_at TEXT,
     updated_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS Insurance_loginbanner (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    image TEXT NOT NULL,
+    link TEXT DEFAULT '',
+    "order" INTEGER DEFAULT 0,
+    is_active INTEGER DEFAULT 1,
+    created_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS Insurance_loginannouncement (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    text TEXT NOT NULL,
+    "order" INTEGER DEFAULT 0,
+    is_active INTEGER DEFAULT 1,
+    created_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS payment_payment (
@@ -193,8 +212,19 @@ try {
   if (!userCols.includes('is_staff')) {
     db.exec('ALTER TABLE forms_signup ADD COLUMN is_staff INTEGER DEFAULT 0');
   }
+  if (!userCols.includes('is_superuser')) {
+    db.exec('ALTER TABLE forms_signup ADD COLUMN is_superuser INTEGER DEFAULT 0');
+  }
+  if (!userCols.includes('admin_sections')) {
+    db.exec("ALTER TABLE forms_signup ADD COLUMN admin_sections TEXT DEFAULT '[]'");
+  }
   if (!userCols.includes('role')) {
     db.exec("ALTER TABLE forms_signup ADD COLUMN role TEXT DEFAULT 'user'");
+  }
+  // Ensure existing staff superusers created before is_superuser column retain superuser rights
+  const superCnt = db.prepare('SELECT COUNT(*) AS cnt FROM forms_signup WHERE is_superuser = 1').get() as any;
+  if (Number(superCnt?.cnt || 0) === 0) {
+    db.exec('UPDATE forms_signup SET is_superuser = 1 WHERE is_staff = 1');
   }
 } catch (e) {
   console.warn('Signup columns migration check:', e);
@@ -205,8 +235,12 @@ try {
   if (!insCols.includes('tracking_code')) {
     db.exec('ALTER TABLE Insurance_insurance ADD COLUMN tracking_code TEXT');
   }
-  if (!insCols.includes('policy_number')) {
-    db.exec('ALTER TABLE Insurance_insurance ADD COLUMN policy_number TEXT');
+  if (insCols.includes('policy_number')) {
+    try {
+      db.exec('ALTER TABLE Insurance_insurance DROP COLUMN policy_number');
+    } catch (dropErr) {
+      console.warn('Could not drop legacy policy_number column:', dropErr);
+    }
   }
   if (!insCols.includes('endorsement_requested')) {
     db.exec('ALTER TABLE Insurance_insurance ADD COLUMN endorsement_requested INTEGER DEFAULT 0');
@@ -219,6 +253,33 @@ try {
   }
 } catch (e) {
   console.warn('Insurance columns migration check:', e);
+}
+
+// Seed 3 initial single-line login announcements if table is empty
+try {
+  const annCountRow = db
+    .prepare('SELECT COUNT(*) AS cnt FROM Insurance_loginannouncement')
+    .get() as any;
+  if (Number(annCountRow?.cnt || 0) === 0) {
+    const insertAnn = db.prepare(
+      `INSERT INTO Insurance_loginannouncement (text, "order", is_active, created_at)
+       VALUES (?, ?, 1, datetime('now'))`
+    );
+    insertAnn.run(
+      'ثبت‌نام و صدور آنلاین بیمه‌نامه جامع مساجد و اماکن متبرکه برای سال جاری آغاز شد.',
+      1
+    );
+    insertAnn.run(
+      'مساجد دارای بیمه‌نامه فعال می‌توانند درخواست الحاقیه خود را از بخش «بیمه‌های من» ثبت نمایند.',
+      2
+    );
+    insertAnn.run(
+      'پشتیبانی و پاسخگویی به نمایندگان محترم مساجد در روزهای کاری از ساعت ۸ تا ۱۶ فعال است.',
+      3
+    );
+  }
+} catch (e) {
+  console.warn('Login announcements seed check:', e);
 }
 
 // Ephemeral per-process signing key (no hardcoded secret fallback)
@@ -376,12 +437,120 @@ function getOwnedMosque(mosqueIdRaw: unknown, userId: number): any | null {
     .get(mid, userId);
 }
 
+function generateUniqueTrackingCode(): string {
+  const stmt = db.prepare('SELECT id FROM Insurance_insurance WHERE tracking_code = ? LIMIT 1');
+  for (let i = 0; i < 30; i += 1) {
+    const candidate = String(crypto.randomInt(1_000_000, 10_000_000));
+    if (!stmt.get(candidate)) {
+      return candidate;
+    }
+  }
+  return String(crypto.randomInt(10_000_000, 100_000_000));
+}
+
+function sanitizeSafeUrl(raw: unknown): string {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  if (/^(\/|https?:\/\/)/i.test(val)) return val;
+  return '';
+}
+
 // -------------------------------------------------------------
-// CSRF & Authentication Endpoints
+// Public Banners, CSRF & Authentication Endpoints
 // -------------------------------------------------------------
+
+app.get('/api/banners/', (_req, res) => {
+  try {
+    const rows = db
+      .prepare(
+        `SELECT id, title, image, link, "order"
+         FROM Insurance_loginbanner
+         WHERE is_active = 1
+         ORDER BY "order" ASC, id DESC`
+      )
+      .all() as any[];
+
+    const banners = rows
+      .map((r) => ({
+        id: Number(r.id),
+        title: String(r.title || ''),
+        image_url: sanitizeSafeUrl(r.image),
+        link: sanitizeSafeUrl(r.link),
+        order: Number(r.order || 0),
+      }))
+      .filter((b) => Boolean(b.image_url));
+
+    res.json({ banners });
+  } catch (err: any) {
+    console.error('Fetch banners error:', err);
+    res.status(500).json({ error: 'خطا در دریافت بنرها', banners: [] });
+  }
+});
+
+app.get('/api/announcements/', (_req, res) => {
+  try {
+    const rows = db
+      .prepare(
+        `SELECT id, text, "order"
+         FROM Insurance_loginannouncement
+         WHERE is_active = 1
+         ORDER BY "order" ASC, id DESC`
+      )
+      .all() as any[];
+
+    const announcements = rows
+      .map((r) => ({
+        id: Number(r.id),
+        text: String(r.text || '')
+          .replace(/[\r\n]+/g, ' ')
+          .trim(),
+        order: Number(r.order || 0),
+      }))
+      .filter((a) => Boolean(a.text));
+
+    res.json({ announcements });
+  } catch (err: any) {
+    console.error('Fetch announcements error:', err);
+    res.status(500).json({ error: 'خطا در دریافت اطلاعیه‌ها', announcements: [] });
+  }
+});
 
 app.get('/api/csrf/', (_req, res) => {
   res.json({ csrfToken: crypto.randomBytes(24).toString('hex') });
+});
+
+// Serve uploaded official insurance policy files safely (PDF / PNG / JPG / WEBP)
+const POLICY_MEDIA_DIR = path.resolve('backend/media/insurance_policies');
+fs.mkdirSync(POLICY_MEDIA_DIR, { recursive: true });
+
+app.get('/media/insurance_policies/:filename', (req, res) => {
+  const rawName = String(req.params.filename || '').trim();
+  if (!/^[a-zA-Z0-9._-]{1,120}$/.test(rawName)) {
+    return res.status(400).send('نام فایل نامعتبر است.');
+  }
+  const ext = path.extname(rawName).toLowerCase();
+  const mimeByExt: Record<string, string> = {
+    '.pdf': 'application/pdf',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+  };
+  const contentType = mimeByExt[ext];
+  if (!contentType) {
+    return res.status(403).send('نوع فایل مجاز نیست.');
+  }
+  const resolved = path.resolve(POLICY_MEDIA_DIR, rawName);
+  if (!resolved.startsWith(POLICY_MEDIA_DIR + path.sep)) {
+    return res.status(403).send('مسیر فایل نامعتبر است.');
+  }
+  if (!fs.existsSync(resolved)) {
+    return res.status(404).send('فایل بیمه‌نامه یافت نشد.');
+  }
+  res.setHeader('Content-Type', contentType);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Disposition', `inline; filename="${rawName}"`);
+  return res.sendFile(resolved);
 });
 
 app.post('/account/signin/', (req, res) => {
@@ -888,6 +1057,23 @@ app.post('/insurance/', (req, res) => {
     const isEndorsement = Boolean(req.body?.isEndorsement);
     const submitRequest = Boolean(req.body?.submitRequest);
 
+    const paidPolicy = db
+      .prepare(
+        `SELECT ins.id, ins.status FROM Insurance_insurance ins
+         JOIN Insurance_coverage cov ON ins.coverage_id = cov.id
+         WHERE ins.signup_id = ? AND cov.mosque_id = ?
+           AND ins.status IN ('paid', 'issuing', 'payment_completed', 'issued')
+         ORDER BY ins.id DESC LIMIT 1`
+      )
+      .get(uid, mid) as any;
+
+    if (paidPolicy) {
+      return res.status(403).json({
+        error:
+          'حق بیمه این مسجد پرداخت شده و پرونده در صف صدور یا فعال است. امکان افزودن پوشش جدید وجود ندارد و تغییرات فقط از طریق درخواست الحاقیه امکان‌پذیر است.',
+      });
+    }
+
     const existingCov = db
       .prepare('SELECT id FROM Insurance_coverage WHERE signup_id = ? AND mosque_id = ? ORDER BY id DESC LIMIT 1')
       .get(uid, mid) as any;
@@ -967,9 +1153,10 @@ app.post('/insurance/', (req, res) => {
     }
 
     let insuranceId: number | null = null;
+    let trackingCode: string | null = null;
     if (submitRequest || isEndorsement) {
       const status = isEndorsement ? 'payment_completed' : 'pending_review';
-      const trackingCode = `MQ-1403-${Math.floor(1000 + Math.random() * 9000)}`;
+      trackingCode = generateUniqueTrackingCode();
       const insResult = db
         .prepare(
           `INSERT INTO Insurance_insurance (
@@ -984,6 +1171,7 @@ app.post('/insurance/', (req, res) => {
       success: true,
       coverageId: String(coverageId),
       insuranceId: insuranceId ? String(insuranceId) : null,
+      trackingCode,
       message: isEndorsement ? 'الحاقیه با موفقیت ثبت شد' : 'پوشش‌های بیمه با موفقیت ثبت شد',
     });
   } catch (err: any) {
@@ -1055,6 +1243,12 @@ app.post('/pay/', (req, res) => {
 
     if (!insRow) {
       return res.status(404).json({ error: 'پرونده بیمه‌ای معتبری برای پرداخت یافت نشد.' });
+    }
+
+    if (['paid', 'issuing', 'payment_completed', 'issued'].includes(String(insRow.status || ''))) {
+      return res.status(400).json({
+        error: 'حق بیمه این پرونده قبلاً پرداخت شده و در صف صدور قرار دارد.',
+      });
     }
 
     const insId = Number(insRow.id);
@@ -1141,23 +1335,39 @@ app.post('/api/admin/update-record/', (req, res) => {
 
   try {
     const { table, id, data } = req.body || {};
-    const allowedTables = new Set([
-      'forms_signup',
-      'forms_mainregistration',
-      'forms_personinfo',
-      'forms_buildinginformation',
-      'forms_trusteesboard',
-      'forms_question',
-      'Insurance_coverage',
-      'Insurance_insurance',
-      'Insurance_endorsementrequest',
-      'Insurance_document',
-      'Insurance_notification',
-      'payment_payment',
-    ]);
+    const tableToSectionKey: Record<string, string> = {
+      forms_signup: 'forms-signup',
+      forms_mainregistration: 'forms-mainregistration',
+      forms_personinfo: 'forms-personinfo',
+      forms_buildinginformation: 'forms-buildinginformation',
+      forms_trusteesboard: 'forms-trusteesboard',
+      forms_question: 'forms-question',
+      Insurance_coverage: 'insurance-coverage',
+      Insurance_insurance: 'insurance-insurance',
+      Insurance_endorsementrequest: 'insurance-endorsementrequest',
+      Insurance_document: 'insurance-document',
+      Insurance_notification: 'insurance-notification',
+      Insurance_loginbanner: 'insurance-loginbanner',
+      Insurance_loginannouncement: 'insurance-loginannouncement',
+      payment_payment: 'payment-payment',
+    };
 
-    if (typeof table !== 'string' || !allowedTables.has(table)) {
+    if (typeof table !== 'string' || !Object.prototype.hasOwnProperty.call(tableToSectionKey, table)) {
       return res.status(400).json({ error: 'جدول نامعتبر است' });
+    }
+
+    const isSuperuser = Number(adminUser.is_superuser) === 1;
+    if (!isSuperuser) {
+      let allowedSections: string[] = [];
+      try {
+        const parsed = JSON.parse(String(adminUser.admin_sections || '[]'));
+        if (Array.isArray(parsed)) allowedSections = parsed.map(String);
+      } catch {
+        allowedSections = [];
+      }
+      if (!allowedSections.includes(tableToSectionKey[table])) {
+        return res.status(403).json({ error: 'شما مجوز ویرایش این بخش را ندارید.' });
+      }
     }
 
     const recId = parseInt(normalizeDigits(id), 10);
@@ -1169,11 +1379,18 @@ app.post('/api/admin/update-record/', (req, res) => {
       return res.status(400).json({ error: 'داده ارسالی نامعتبر است' });
     }
 
-    // Allowlist columns strictly against real SQLite schema and exclude id/password
+    // Allowlist columns strictly against real SQLite schema and protect sensitive/privilege columns
+    const protectedCols = new Set(['id', 'password']);
+    if (table === 'forms_signup' && !isSuperuser) {
+      protectedCols.add('is_staff');
+      protectedCols.add('is_superuser');
+      protectedCols.add('admin_sections');
+      protectedCols.add('role');
+    }
     const validCols = new Set(
       (db.prepare(`PRAGMA table_info("${table}")`).all() as any[])
         .map((c) => String(c.name))
-        .filter((c) => c !== 'id' && c !== 'password')
+        .filter((c) => !protectedCols.has(c))
     );
 
     const keys = Object.keys(data).filter((k) => validCols.has(k));

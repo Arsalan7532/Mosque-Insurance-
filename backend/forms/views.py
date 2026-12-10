@@ -128,6 +128,17 @@ def _parse_json_body(request):
         return None
 
 
+def _is_django_admin_username(username):
+    if not username:
+        return False
+    try:
+        from django.contrib.auth import get_user_model
+        User = get_user_model()
+        return User.objects.filter(username=username, is_staff=True).exists()
+    except Exception:
+        return username == 'admin'
+
+
 def _serialize_user(signup_obj, phone=''):
     return {
         'id': str(signup_obj.id),
@@ -135,7 +146,7 @@ def _serialize_user(signup_obj, phone=''):
         'fullName': signup_obj.username,
         'phone': phone or '',
         'email': signup_obj.email,
-        'role': 'auditor' if signup_obj.username == 'admin' else 'user',
+        'role': 'auditor' if _is_django_admin_username(signup_obj.username) else 'user',
     }
 
 

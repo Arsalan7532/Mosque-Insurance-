@@ -1,15 +1,82 @@
 from django.contrib import admin
+from django.core.exceptions import PermissionDenied
+from django.urls import path
 from django.utils import timezone
 from django.utils.html import format_html
 
 import jalali_utils
+from .excel_exports import build_insurance_excel_response
 from .models import (
     Coverage,
     EndorsementRequest,
     Insurance,
     InsuranceDocument,
+    LoginAnnouncement,
+    LoginBanner,
     Notification,
 )
+
+
+@admin.register(LoginBanner)
+class LoginBannerAdmin(admin.ModelAdmin):
+    list_display = ('id', 'preview', 'title', 'link_display', 'order', 'is_active', 'created_at')
+    list_editable = ('order', 'is_active')
+    list_filter = ('is_active', 'created_at')
+    search_fields = ('title', 'link')
+    ordering = ('order', '-created_at')
+    fields = ('title', 'image', 'link', 'order', 'is_active')
+    actions = ['activate_banners', 'deactivate_banners']
+
+    @admin.action(description='فعال‌سازی بنرهای انتخاب‌شده')
+    def activate_banners(self, request, queryset):
+        count = queryset.update(is_active=True)
+        self.message_user(request, f'{count} بنر فعال شد.')
+
+    @admin.action(description='غیرفعال‌سازی بنرهای انتخاب‌شده')
+    def deactivate_banners(self, request, queryset):
+        count = queryset.update(is_active=False)
+        self.message_user(request, f'{count} بنر غیرفعال شد.')
+
+    @admin.display(description='لینک اختصاصی')
+    def link_display(self, obj):
+        if obj.link:
+            return format_html(
+                '<a href="{}" target="_blank" rel="noopener noreferrer" dir="ltr" style="font-family:monospace;font-size:12px;">{}</a>',
+                obj.link,
+                obj.link,
+            )
+        return "بدون لینک"
+
+    @admin.display(description='پیش‌نمایش بنر')
+    def preview(self, obj):
+        if obj.image:
+            return format_html(
+                '<img src="{}" alt="{}" style="width:160px;height:40px;object-fit:cover;border-radius:6px;border:1px solid #cbd5e1;" />',
+                obj.image.url,
+                obj.title,
+            )
+        return "بدون تصویر"
+
+
+@admin.register(LoginAnnouncement)
+class LoginAnnouncementAdmin(admin.ModelAdmin):
+    list_display = ('id', 'text', 'order', 'is_active', 'created_at')
+    list_editable = ('order', 'is_active')
+    list_filter = ('is_active', 'created_at')
+    search_fields = ('text',)
+    ordering = ('order', '-created_at')
+    fields = ('text', 'order', 'is_active')
+    actions = ['activate_announcements', 'deactivate_announcements']
+
+    @admin.action(description='فعال‌سازی اطلاعیه‌های انتخاب‌شده')
+    def activate_announcements(self, request, queryset):
+        count = queryset.update(is_active=True)
+        self.message_user(request, f'{count} اطلاعیه فعال شد.')
+
+    @admin.action(description='غیرفعال‌سازی اطلاعیه‌های انتخاب‌شده')
+    def deactivate_announcements(self, request, queryset):
+        count = queryset.update(is_active=False)
+        self.message_user(request, f'{count} اطلاعیه غیرفعال شد.')
 
 
 class InsuranceDocumentInline(admin.TabularInline):
@@ -55,7 +122,6 @@ class EndorsementRequestAdmin(admin.ModelAdmin):
     search_fields = (
         'endorsement_number',
         'insurance__tracking_code',
-        'insurance__policy_number',
         'insurance__coverage__mosque__mosque_name',
         'requested_by__username',
         'details',
@@ -155,7 +221,7 @@ class EndorsementRequestAdmin(admin.ModelAdmin):
             '<b>نشانی:</b> {}<br/>'
             '<b>متراژ زیربنای فعلی:</b> {} مترمربع<br/>'
             '<b>رئیس هیأت امنا:</b> {} ({})<br/>'
-            '<b>شماره بیمه‌نامه معتبر:</b> {}<br/>'
+            '<b>کد رهگیری پرونده:</b> {}<br/>'
             '<b>تاریخ اعتبار بیمه‌نامه:</b> تا {}'
             '</div>',
             mosque.mosque_name,
@@ -164,7 +230,7 @@ class EndorsementRequestAdmin(admin.ModelAdmin):
             area,
             boss_name,
             boss_phone,
-            insurance.policy_number or insurance.tracking_code or f"#{insurance.id}",
+            insurance.tracking_code or f"#{insurance.id}",
             insurance.valid_until_jalali or "نامشخص",
         )
     mosque_full_info.short_description = "اطلاعات مفید مسجد"
@@ -223,10 +289,11 @@ class InsuranceAdmin(admin.ModelAdmin):
         'tracking_code',
         'signup',
         'get_mosque_name',
-        'policy_number',
         'status_badge',
+        'policy_file_status',
         'premium_quote_display',
         'issued_at_jalali',
+        'start_date_jalali',
         'valid_until_jalali',
         'remaining_days_display',
         'created_at_jalali',
@@ -234,27 +301,30 @@ class InsuranceAdmin(admin.ModelAdmin):
     list_filter = ('status', 'endorsement_requested', 'created_at')
     search_fields = (
         'tracking_code',
-        'policy_number',
         'transaction_id',
         'coverage__mosque__mosque_name',
         'signup__username',
         'signup__email',
     )
     list_select_related = ('signup', 'coverage', 'coverage__mosque')
-    readonly_fields = ('created_at', 'updated_at', 'issued_at_jalali', 'valid_until_jalali')
+    readonly_fields = ('created_at', 'updated_at', 'issued_at_jalali', 'start_date_jalali', 'valid_until_jalali')
     inlines = [EndorsementRequestInline, InsuranceDocumentInline]
-    actions = ['mark_approved', 'mark_issued', 'mark_rejected']
+    actions = ['mark_approved', 'mark_issued', 'mark_rejected', 'export_selected_to_excel', 'export_all_filtered_to_excel']
 
     fieldsets = (
+        ('تأیید و بارگذاری فایل بیمه‌نامه رسمی', {
+            'fields': (
+                'status',
+                'policy_image',
+            ),
+            'description': 'پس از پرداخت، وضعیت را به «بیمه‌نامه فعال» تغییر داده و فایل PDF یا تصویر بیمه‌نامه رسمی را بارگذاری کنید تا در پورتال کاربر نمایش داده شود.',
+        }),
         ('مشخصات اصلی بیمه‌نامه', {
             'fields': (
                 'signup',
                 'coverage',
                 'tracking_code',
-                'policy_number',
-                'status',
                 'premium_quote',
-                'policy_image',
             )
         }),
         ('اطلاعات پرداخت و اعتبار', {
@@ -265,6 +335,7 @@ class InsuranceAdmin(admin.ModelAdmin):
                 'issued_at',
                 'valid_until',
                 'issued_at_jalali',
+                'start_date_jalali',
                 'valid_until_jalali',
             )
         }),
@@ -278,11 +349,68 @@ class InsuranceAdmin(admin.ModelAdmin):
         }),
     )
 
+    def get_urls(self):
+        urls = super().get_urls()
+        custom_urls = [
+            path(
+                'export-excel/',
+                self.admin_site.admin_view(self.export_filtered_excel_view),
+                name='insurance_insurance_export_excel',
+            ),
+        ]
+        return custom_urls + urls
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        if not request.user.is_superuser:
+            actions.pop('export_selected_to_excel', None)
+            actions.pop('export_all_filtered_to_excel', None)
+        return actions
+
+    def export_filtered_excel_view(self, request):
+        if not request.user.is_superuser:
+            raise PermissionDenied('فقط ادمین کل (سوپریوزر) مجاز به دریافت خروجی اکسل است.')
+        cl = self.get_changelist_instance(request)
+        qs = cl.get_queryset(request)
+        return build_insurance_excel_response(qs)
+
+    def save_model(self, request, obj, form, change):
+        prev_status = None
+        if change and obj.pk:
+            prev_status = Insurance.objects.filter(pk=obj.pk).values_list('status', flat=True).first()
+        super().save_model(request, obj, form, change)
+        if obj.status == 'issued' and prev_status != 'issued':
+            mosque = getattr(getattr(obj, 'coverage', None), 'mosque', None)
+            mosque_name = mosque.mosque_name if mosque else 'مسجد ثبت‌شده'
+            Notification.objects.create(
+                user=obj.signup,
+                insurance=obj,
+                title='صدور و بارگذاری بیمه‌نامه رسمی مسجد',
+                message=(
+                    f'بیمه‌نامه رسمی {mosque_name} با کد رهگیری {obj.tracking_code} تأیید و صادر شد '
+                    'و از بخش «بیمه‌های من» قابل مشاهده و دانلود است.'
+                ),
+                notif_type='status_change',
+                channel='all',
+                sms_number=mosque.created_phone if mosque else None,
+            )
+
     def get_mosque_name(self, obj):
         coverage = getattr(obj, 'coverage', None)
         mosque = getattr(coverage, 'mosque', None)
         return mosque.mosque_name if mosque else "نامشخص"
     get_mosque_name.short_description = "نام مسجد"
+
+    def policy_file_status(self, obj):
+        if obj.policy_image:
+            return format_html(
+                '<a href="{}" target="_blank" rel="noopener noreferrer" style="background:#dcfce7;color:#166534;padding:3px 8px;border-radius:6px;font-weight:bold;font-size:11px;text-decoration:none;">فایل بارگذاری شده</a>',
+                obj.policy_image.url,
+            )
+        return format_html(
+            '<span style="background:#fef3c7;color:#92400e;padding:3px 8px;border-radius:6px;font-size:11px;">در انتظار آپلود</span>'
+        )
+    policy_file_status.short_description = "فایل بیمه‌نامه"
 
     def status_badge(self, obj):
         colors = {
@@ -290,6 +418,7 @@ class InsuranceAdmin(admin.ModelAdmin):
             'action_required': 'background-color: #ffedd5; color: #9a3412;',
             'approved': 'background-color: #dbeafe; color: #1e40af;',
             'paid': 'background-color: #dcfce7; color: #166534;',
+            'issuing': 'background-color: #dbeafe; color: #1e3a8a;',
             'payment_completed': 'background-color: #dcfce7; color: #166534;',
             'issued': 'background-color: #d1fae5; color: #065f46;',
             'rejected': 'background-color: #fee2e2; color: #991b1b;',
@@ -325,9 +454,12 @@ class InsuranceAdmin(admin.ModelAdmin):
 
     @admin.action(description="صدور نهایی بیمه‌نامه‌های انتخاب‌شده")
     def mark_issued(self, request, queryset):
+        now = timezone.now()
         count = 0
         for ins in queryset:
             ins.status = 'issued'
+            ins.issued_at = now
+            ins.valid_until = now + timezone.timedelta(days=365)
             ins.save()
             count += 1
         self.message_user(request, f"{count} بیمه‌نامه با موفقیت صادر و فعال شد.")
@@ -336,6 +468,19 @@ class InsuranceAdmin(admin.ModelAdmin):
     def mark_rejected(self, request, queryset):
         updated = queryset.update(status='rejected')
         self.message_user(request, f"{updated} پرونده رد شد.")
+
+    @admin.action(description="خروجی اکسل کامل بیمه‌نامه‌های انتخاب‌شده (هر کد رهگیری یک شیت)")
+    def export_selected_to_excel(self, request, queryset):
+        if not request.user.is_superuser:
+            raise PermissionDenied('فقط ادمین کل (سوپریوزر) مجاز به دریافت خروجی اکسل است.')
+        return build_insurance_excel_response(queryset)
+
+    @admin.action(description="خروجی اکسل کل نتایج فیلترشده فعلی (هر کد رهگیری یک شیت)")
+    def export_all_filtered_to_excel(self, request, queryset):
+        if not request.user.is_superuser:
+            raise PermissionDenied('فقط ادمین کل (سوپریوزر) مجاز به دریافت خروجی اکسل است.')
+        cl = self.get_changelist_instance(request)
+        return build_insurance_excel_response(cl.get_queryset(request))
 
 
 @admin.register(InsuranceDocument)

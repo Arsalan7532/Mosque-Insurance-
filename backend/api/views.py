@@ -1,8 +1,10 @@
 # api/views.py
 
 import json
+import os
 import random
 
+from django.conf import settings
 from django.db import connection
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
@@ -20,12 +22,51 @@ from forms.models import (
     TrusteesBoard,
     question,
 )
-from Insurance.models import Coverage, EndorsementRequest, Insurance
+from Insurance.models import Coverage, EndorsementRequest, Insurance, LoginAnnouncement, LoginBanner
 from payment.models import Payment
 
 
 def csrf_token_view(request):
     return JsonResponse({'csrfToken': get_token(request)})
+
+
+def banners_view(request):
+    banners = []
+    try:
+        for b in LoginBanner.objects.filter(is_active=True).order_by('order', '-created_at'):
+            if not b.image:
+                continue
+            banners.append(
+                {
+                    'id': str(b.id),
+                    'title': b.title,
+                    'image_url': b.image.url,
+                    'link': b.link or '',
+                    'order': int(b.order or 0),
+                }
+            )
+    except Exception:
+        banners = []
+    return JsonResponse({'banners': banners})
+
+
+def announcements_view(request):
+    announcements = []
+    try:
+        for item in LoginAnnouncement.objects.filter(is_active=True).order_by('order', '-created_at'):
+            text = ' '.join((item.text or '').splitlines()).strip()
+            if not text:
+                continue
+            announcements.append(
+                {
+                    'id': str(item.id),
+                    'text': text,
+                    'order': int(item.order or 0),
+                }
+            )
+    except Exception:
+        announcements = []
+    return JsonResponse({'announcements': announcements})
 
 
 def user_data_view(request):
@@ -148,10 +189,6 @@ def user_data_view(request):
                 extra_select.append('ins.tracking_code')
             else:
                 extra_select.append('NULL AS tracking_code')
-            if 'policy_number' in ins_cols:
-                extra_select.append('ins.policy_number')
-            else:
-                extra_select.append('NULL AS policy_number')
 
             cursor.execute(
                 f'SELECT ins.id, ins.signup_id, ins.coverage_id, ins.premium_quote, ins.status, '
@@ -168,9 +205,28 @@ def user_data_view(request):
                 for dt_key in ('created_at', 'issued_at', 'valid_until'):
                     if item.get(dt_key) is not None:
                         item[dt_key] = str(item[dt_key])
+                raw_policy_file = str(item.get('policy_image') or '').strip()
+                if raw_policy_file:
+                    item['policy_file_name'] = os.path.basename(raw_policy_file)
+                    if not (
+                        raw_policy_file.startswith('/')
+                        or raw_policy_file.startswith('http://')
+                        or raw_policy_file.startswith('https://')
+                    ):
+                        media_url = getattr(settings, 'MEDIA_URL', '/media/') or '/media/'
+                        item['policy_image'] = f"{media_url.rstrip('/')}/{raw_policy_file.lstrip('/')}"
+                else:
+                    item['policy_file_name'] = ''
                 raw_insurances.append(item)
     except Exception:
         raw_insurances = []
+
+    is_admin_user = False
+    try:
+        from django.contrib.auth import get_user_model
+        is_admin_user = get_user_model().objects.filter(username=user.username, is_staff=True).exists()
+    except Exception:
+        is_admin_user = user.username == 'admin'
 
     return JsonResponse(
         {
@@ -180,7 +236,7 @@ def user_data_view(request):
                 'email': user.email,
                 'phone': mosque_rows[0].created_phone if mosque_rows else '',
                 'fullName': user.username,
-                'role': 'auditor' if user.username == 'admin' else 'user',
+                'role': 'auditor' if is_admin_user else 'user',
             },
             'mosques': mosques,
             'persons': persons_map,

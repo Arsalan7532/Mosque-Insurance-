@@ -45,15 +45,21 @@ def get_mosque_policy_lock(signup, mosque):
         Insurance.objects.filter(
             signup=signup,
             coverage__mosque=mosque,
-            status__in=['issued', 'payment_completed'],
+            status__in=['paid', 'issuing', 'payment_completed', 'issued'],
         )
         .only('id', 'status', 'issued_at', 'valid_until', 'created_at')
         .order_by('-issued_at', '-created_at')
         .first()
     )
 
-    if not policy or not policy.issued_at:
+    if not policy:
         return None, False, None
+
+    if policy.status in ['paid', 'issuing', 'payment_completed']:
+        return policy, True, None
+
+    if not policy.issued_at:
+        return policy, True, None
 
     lock_until = policy.issued_at + timedelta(days=INSURANCE_LOCK_DAYS)
     is_active = timezone.now() < lock_until
@@ -62,7 +68,7 @@ def get_mosque_policy_lock(signup, mosque):
 
 def _create_insurance_compat(signup, coverage, status, premium_quote=None, issued_at=None, valid_until=None):
     cols = _insurance_table_columns()
-    has_extras = {'tracking_code', 'policy_number', 'endorsement_requested', 'endorsement_notes'}.issubset(cols)
+    has_extras = {'tracking_code', 'endorsement_requested', 'endorsement_notes'}.issubset(cols)
     if has_extras or not cols:
         obj = Insurance.objects.create(
             signup=signup,
@@ -72,7 +78,7 @@ def _create_insurance_compat(signup, coverage, status, premium_quote=None, issue
             issued_at=issued_at,
             valid_until=valid_until,
         )
-        return obj.id
+        return obj.id, obj.tracking_code
 
     now = timezone.now()
     with connection.cursor() as cursor:
@@ -82,7 +88,7 @@ def _create_insurance_compat(signup, coverage, status, premium_quote=None, issue
             'VALUES (%s, %s, %s, %s, %s, %s, %s, %s)',
             [signup.id, coverage.id, premium_quote, status, now, now, issued_at, valid_until],
         )
-        return cursor.lastrowid
+        return cursor.lastrowid, None
 
 
 def get_all_data_for_main(main):
@@ -182,9 +188,9 @@ def newinsurance_view(request):
         is_endorsement = bool(payload.get('isEndorsement', False))
         submit_request = bool(payload.get('submitRequest', False))
         active_policy, policy_lock_active, _ = get_mosque_policy_lock(signup, selected)
-        if (policy_lock_active or active_policy) and not is_endorsement:
+        if policy_lock_active or active_policy:
             return JsonResponse(
-                {'error': 'بیمه‌نامه این مسجد فعال است. برای تغییر پوشش‌ها باید درخواست الحاقیه ثبت شود.'},
+                {'error': 'حق بیمه این مسجد پرداخت شده و پرونده در صف صدور یا فعال است. امکان افزودن پوشش وجود ندارد و تغییرات فقط از طریق الحاقیه امکان‌پذیر است.'},
                 status=403,
             )
 
@@ -231,9 +237,10 @@ def newinsurance_view(request):
         final_total = int(base_price + coverage_total)
 
         insurance_id = None
+        tracking_code = None
         if submit_request or is_endorsement:
             status = 'payment_completed' if is_endorsement else 'pending_review'
-            insurance_id = _create_insurance_compat(
+            insurance_id, tracking_code = _create_insurance_compat(
                 signup=signup,
                 coverage=coverage,
                 status=status,
@@ -245,6 +252,7 @@ def newinsurance_view(request):
                 'success': True,
                 'coverageId': str(coverage.id),
                 'insuranceId': str(insurance_id) if insurance_id else None,
+                'trackingCode': str(tracking_code) if tracking_code else None,
                 'premiumQuote': final_total,
                 'message': 'پوشش‌های بیمه با موفقیت در پایگاه داده ذخیره شد.',
             }

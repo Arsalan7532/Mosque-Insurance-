@@ -31,6 +31,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewMosque }) => {
     selectedMosqueId,
     currentMosque,
     hasActivePolicy,
+    getActivePolicy,
     requests,
     isMenuOpen,
     setIsMenuOpen,
@@ -43,6 +44,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewMosque }) => {
   const [isMosqueMenuOpen, setIsMosqueMenuOpen] = useState<boolean>(false);
 
   const isCurrentMosqueActive = hasActivePolicy(selectedMosqueId);
+  const activePolicy = getActivePolicy(selectedMosqueId);
   const mosqueRequest = requests.find((r) => r.mosqueId === selectedMosqueId);
 
   // Check if current route is one of the mosque form steps
@@ -189,12 +191,20 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewMosque }) => {
                 {currentMosque.mosque_name}
               </div>
 
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-500">وضعیت پوشش:</span>
-                {isCurrentMosqueActive ? (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                    بیمه‌نامه فعال یک‌ساله
+              <div className="flex items-center justify-between text-xs gap-2">
+                <span className="text-slate-500 shrink-0">وضعیت پوشش:</span>
+                {activePolicy?.status === 'issued' ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 text-left">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>
+                      از {activePolicy.policyStartDate || activePolicy.policyIssueDate || '—'} تا{' '}
+                      {activePolicy.policyExpiryDate || '—'}
+                    </span>
+                  </span>
+                ) : isCurrentMosqueActive ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700">
+                    <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    <span>پرداخت شده · در صف صدور</span>
                   </span>
                 ) : (
                   <span className="text-[11px] text-amber-700 font-medium">در جریان بررسی / فاقد بیمه</span>
@@ -370,7 +380,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewMosque }) => {
                     <Calculator className="w-4 h-4" />
                   </div>
                   <div className="truncate">
-                    <div className="font-bold text-sm leading-tight truncate">محاسبه حق بیمه و پوشش‌ها</div>
+                    <div className="font-bold text-sm leading-tight truncate">صدور بیمه نامه</div>
                     <div
                       className={`text-[11px] truncate mt-0.5 ${
                         currentPath === DJANGO_PATHS.insurance ? 'text-emerald-100/80' : 'text-slate-400'
@@ -415,7 +425,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewMosque }) => {
                     <ShieldCheck className="w-4 h-4" />
                   </div>
                   <div className="truncate">
-                    <div className="font-bold text-sm leading-tight truncate">بیمه‌نامه‌ها و گواهی‌ها</div>
+                    <div className="font-bold text-sm leading-tight truncate">بیمه های من</div>
                     <div
                       className={`text-[11px] truncate mt-0.5 ${
                         currentPath === DJANGO_PATHS.myinsurance ? 'text-emerald-100/80' : 'text-slate-400'
