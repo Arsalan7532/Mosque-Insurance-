@@ -497,15 +497,14 @@ export const MosqueDataForms: React.FC = () => {
 
               <div>
                 <label className="block font-medium text-slate-700 mb-1">
-                  تلفن همراه نماینده (دریافت پیامک‌ها) <span className="text-rose-500">*</span>
+                  تلفن همراه نماینده (اختیاری - دریافت پیامک‌ها)
                 </label>
                 <input
                   type="text"
                   disabled={isFieldDisabled}
-                  required
                   value={mosqueState.created_phone}
                   onChange={(e) => setMosqueState({ ...mosqueState, created_phone: e.target.value })}
-                  placeholder="مثال: 09121234567"
+                  placeholder="اختیاری — مثال: 09121234567"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-emerald-700 focus:outline-none disabled:bg-slate-100 font-mono"
                 />
               </div>

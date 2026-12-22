@@ -45,8 +45,17 @@ const REGISTERED_MODELS: AdminModelDef[] = [
     appLabel: 'کاربران و اطلاعات مساجد',
     table: 'forms_signup',
     label: 'کاربران پرتال (Signup)',
-    searchColumns: ['username', 'email'],
-    listColumns: ['id', 'username', 'email', 'is_staff', 'is_superuser', 'role'],
+    searchColumns: ['username', 'full_name', 'phone', 'email'],
+    listColumns: ['id', 'username', 'full_name', 'phone', 'is_phone_verified', 'email', 'is_staff', 'is_superuser', 'role'],
+  },
+  {
+    key: 'forms-otpcode',
+    app: 'forms',
+    appLabel: 'کاربران و اطلاعات مساجد',
+    table: 'forms_otpcode',
+    label: 'کدهای تأیید پیامکی (OTP)',
+    searchColumns: ['username', 'phone', 'code'],
+    listColumns: ['id', 'username', 'phone', 'purpose', 'code', 'is_verified', 'consumed', 'attempts', 'created_at'],
   },
   {
     key: 'forms-mainregistration',
@@ -488,6 +497,9 @@ export function createDjangoAdminPreviewRouter(deps: AdminPreviewDeps): express.
   }
 
   function canAccessModel(access: AdminAccess, modelKey: string): boolean {
+    if (modelKey === 'forms-otpcode') {
+      return access.isSuperuser;
+    }
     return access.isSuperuser || access.allowedSections.has(modelKey);
   }
 
@@ -535,7 +547,9 @@ export function createDjangoAdminPreviewRouter(deps: AdminPreviewDeps): express.
 
   function getTableColumns(table: string): string[] {
     const rows = db.prepare(`PRAGMA table_info("${table}")`).all() as any[];
-    return rows.map((r) => String(r.name)).filter((c) => c !== 'password');
+    return rows
+      .map((r) => String(r.name))
+      .filter((c) => c !== 'password' && c !== 'code_hash' && c !== 'payload_json');
   }
 
   function renderPage(
@@ -1350,9 +1364,25 @@ export function createDjangoAdminPreviewRouter(deps: AdminPreviewDeps): express.
                     }
                     return `<td><span style="background:#fef3c7;color:#92400e;padding:3px 8px;border-radius:6px;font-size:11px;">در انتظار آپلود</span></td>`;
                   }
-                  if (model.key === 'forms-signup' && (col === 'is_staff' || col === 'is_superuser')) {
+                  if (model.key === 'forms-signup' && (col === 'is_staff' || col === 'is_superuser' || col === 'is_phone_verified')) {
                     const yes = Number(row[col]) === 1;
                     return `<td><span style="background:${yes ? '#d1fae5' : '#f1f5f9'};color:${yes ? '#065f46' : '#64748b'};padding:2px 8px;border-radius:6px;font-size:11px;font-weight:700;">${yes ? 'بله' : 'خیر'}</span></td>`;
+                  }
+                  if (model.key === 'forms-otpcode' && col === 'code') {
+                    return `<td><span style="font-family:monospace;font-size:13px;font-weight:700;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;padding:3px 10px;border-radius:6px;direction:ltr;display:inline-block;">${escapeHtml(row[col] ?? '—')}</span></td>`;
+                  }
+                  if (model.key === 'forms-otpcode' && col === 'purpose') {
+                    const pMap: Record<string, string> = {
+                      signup: 'تأیید ثبت‌نام',
+                      login: 'ورود یکبار مصرف',
+                      reset_password: 'بازیابی رمز عبور',
+                    };
+                    return `<td>${escapeHtml(pMap[String(row[col] || '')] || String(row[col] || '—'))}</td>`;
+                  }
+                  if (model.key === 'forms-otpcode' && (col === 'is_verified' || col === 'consumed')) {
+                    const yes = Number(row[col]) === 1;
+                    const label = col === 'is_verified' ? (yes ? 'تأیید شده' : 'تأیید نشده') : (yes ? 'بله' : 'فعال');
+                    return `<td><span style="background:${yes ? (col === 'is_verified' ? '#d1fae5' : '#e2e8f0') : '#fef3c7'};color:${yes ? (col === 'is_verified' ? '#065f46' : '#475569') : '#92400e'};padding:2px 8px;border-radius:6px;font-size:11px;font-weight:700;">${label}</span></td>`;
                   }
                   const val = escapeHtml(row[col] ?? '—');
                   return `<td>${val}</td>`;
@@ -1901,6 +1931,9 @@ export function createDjangoAdminPreviewRouter(deps: AdminPreviewDeps): express.
     }
     if (!canAccessModel(access, model.key)) {
       return res.status(403).send('شما به این بخش دسترسی ندارید.');
+    }
+    if (model.table === 'forms_otpcode') {
+      return res.status(403).send('رکوردهای کد تأیید فقط خواندنی هستند و قابل ویرایش نیستند.');
     }
 
     const blockedCols = new Set(['id', 'password', 'created_at', 'create_date']);

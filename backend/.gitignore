@@ -1,14 +1,31 @@
 # Database files
 *.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
 db.sqlite3
 
 # Python cache files
 __pycache__/
 *.pyc
+*.pyo
 
 # Virtual environment folder
 venv/
 env/
+.venv/
 
-# Environment variables
+# Environment variables & API secrets (NEVER commit)
 .env
+.env.*
+!.env.example
+*.secret
+secrets.json
+local_settings.py
+bimemasajed1/local_settings.py
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.log

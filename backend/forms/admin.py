@@ -9,11 +9,13 @@ from Insurance.excel_exports import build_all_users_excel_response
 from .models import (
     BuildingInformation,
     MainRegistration,
+    OtpCode,
     PersonInfo,
     Signup,
     TrusteesBoard,
     question,
 )
+from jalali_utils import to_jalali_datetime
 
 
 class MainRegistrationInline(admin.TabularInline):
@@ -65,13 +67,50 @@ class QuestionInline(admin.TabularInline):
     fields = ('bimeHavades', 'dakhelRahn', 'dakhelVagozar', 'kharejMalek')
 
 
+class OtpCodeInline(admin.TabularInline):
+    model = OtpCode
+    extra = 0
+    can_delete = False
+    fields = ('phone', 'purpose', 'code', 'is_verified', 'consumed', 'attempts', 'created_at', 'expires_at')
+    readonly_fields = ('phone', 'purpose', 'code', 'is_verified', 'consumed', 'attempts', 'created_at', 'expires_at')
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(Signup)
 class SignupAdmin(admin.ModelAdmin):
-    list_display = ('id', 'username', 'email', 'admin_access_badge', 'mosques_count', 'insurances_count')
-    search_fields = ('username', 'email')
+    list_display = (
+        'id',
+        'username',
+        'full_name',
+        'phone',
+        'is_phone_verified',
+        'latest_otp_code',
+        'email',
+        'admin_access_badge',
+        'mosques_count',
+        'insurances_count',
+    )
+    search_fields = ('username', 'full_name', 'phone', 'email')
+    list_filter = ('is_phone_verified',)
     ordering = ('-id',)
-    inlines = [MainRegistrationInline]
+    inlines = [MainRegistrationInline, OtpCodeInline]
     actions = ['export_selected_users_excel', 'export_all_users_excel', 'grant_admin_panel_access']
+
+    @admin.display(description='آخرین کد تأیید (OTP)')
+    def latest_otp_code(self, obj):
+        latest = obj.otp_codes.order_by('-created_at').first()
+        if not latest:
+            return '—'
+        bg = '#d1fae5' if latest.is_verified else '#fef3c7'
+        color = '#065f46' if latest.is_verified else '#92400e'
+        return format_html(
+            '<span style="font-family:monospace;font-weight:bold;background:{};color:{};padding:2px 8px;border-radius:6px;direction:ltr;display:inline-block;">{}</span>',
+            bg,
+            color,
+            latest.code,
+        )
 
     def get_urls(self):
         urls = super().get_urls()
@@ -254,3 +293,74 @@ class QuestionAdmin(admin.ModelAdmin):
     list_filter = ('bimeHavades', 'dakhelRahn', 'dakhelVagozar', 'kharejMalek')
     search_fields = ('registration__mosque_name',)
     list_select_related = ('registration',)
+
+
+@admin.register(OtpCode)
+class OtpCodeAdmin(admin.ModelAdmin):
+    list_display = (
+        'id',
+        'user_display',
+        'phone',
+        'purpose',
+        'code_badge',
+        'status_badge',
+        'attempts',
+        'created_at_jalali',
+        'expires_at_jalali',
+    )
+    list_filter = ('purpose', 'is_verified', 'consumed', 'created_at')
+    search_fields = ('username', 'user__username', 'user__full_name', 'phone', 'code')
+    list_select_related = ('user',)
+    ordering = ('-created_at',)
+    readonly_fields = (
+        'user',
+        'username',
+        'phone',
+        'purpose',
+        'code',
+        'attempts',
+        'is_verified',
+        'consumed',
+        'created_at',
+        'expires_at',
+        'verified_at',
+    )
+    exclude = ('code_hash', 'payload_json')
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_superuser or super().has_view_permission(request, obj)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description='کاربر')
+    def user_display(self, obj):
+        if obj.user:
+            return obj.user.full_name or obj.user.username
+        return obj.username or 'در انتظار ثبت‌نام'
+
+    @admin.display(description='کد تأیید')
+    def code_badge(self, obj):
+        return format_html(
+            '<span style="font-family:monospace;font-size:13px;font-weight:bold;background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;padding:3px 10px;border-radius:6px;direction:ltr;display:inline-block;">{}</span>',
+            obj.code,
+        )
+
+    @admin.display(description='وضعیت')
+    def status_badge(self, obj):
+        if obj.is_verified:
+            return format_html('<span style="background:#d1fae5;color:#065f46;padding:2px 8px;border-radius:6px;font-weight:bold;font-size:11px;">تأیید شده</span>')
+        if obj.consumed:
+            return format_html('<span style="background:#e2e8f0;color:#475569;padding:2px 8px;border-radius:6px;font-weight:bold;font-size:11px;">منقضی / مصرف شده</span>')
+        return format_html('<span style="background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:6px;font-weight:bold;font-size:11px;">در انتظار تأیید</span>')
+
+    @admin.display(description='زمان ارسال')
+    def created_at_jalali(self, obj):
+        return to_jalali_datetime(obj.created_at) if obj.created_at else '—'
+
+    @admin.display(description='زمان انقضا')
+    def expires_at_jalali(self, obj):
+        return to_jalali_datetime(obj.expires_at) if obj.expires_at else '—'

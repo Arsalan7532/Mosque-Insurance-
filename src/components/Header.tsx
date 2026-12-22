@@ -69,8 +69,12 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={() => navigate(DJANGO_PATHS.home)}
               className="flex items-center gap-2.5 text-right group focus:outline-none"
             >
-              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-800 text-amber-300 flex items-center justify-center font-bold text-lg sm:text-xl shadow-xs border border-emerald-900">
-                <Building2 className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-100" />
+              <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-800 flex items-center justify-center p-1.5 shadow-xs border border-emerald-900 shrink-0">
+                <img
+                  src="/assets/aistudio/logo_gold.png"
+                  alt="لوگوی سامانه بیمه مساجد"
+                  className="w-full h-full object-contain"
+                />
               </div>
               <div className="flex flex-col text-right">
                 <span className="font-bold text-sm sm:text-base md:text-lg text-slate-900 tracking-tight whitespace-nowrap">

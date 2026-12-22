@@ -35,7 +35,7 @@ class MainRegistration_form(StyledModelForm):
         #fields='__all__'
         widgets = {
             'mosque_phone': forms.NumberInput(attrs={'placeholder': 'تلفن ثابت'}),
-            'created_phone': forms.NumberInput(attrs={'placeholder': 'موبایل نماینده'}),
+            'created_phone': forms.NumberInput(attrs={'placeholder': 'موبایل نماینده (اختیاری)'}),
         }
         labels={'mosque_name':"نام مسجد",
                 'mosque_id':"شماره شناسایی مسجد",
@@ -43,10 +43,10 @@ class MainRegistration_form(StyledModelForm):
                 'mosque_postalcode':"کدپستی مسجد",
                 'mosque_address':"آدرس مسجد",
                 'mosque_phone':"تلفن ثابت",
-                'created_phone':"تلفن موبایل نماینده"}
+                'created_phone':"تلفن موبایل نماینده (اختیاری)"}
         help_texts = {
             'mosque_postalcode': 'کد ۱۰ رقمی وارد کنید.',
-            'created_phone': 'شماره موبایل ۱۱ رقمی.',
+            'created_phone': 'اختیاری — در صورت وارد کردن، شماره موبایل ۱۱ رقمی باشد.',
         }
 class PersonInfo_form(StyledModelForm):
     class Meta:

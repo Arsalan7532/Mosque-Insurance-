@@ -27,12 +27,32 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS forms_signup (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT UNIQUE NOT NULL,
+    full_name TEXT DEFAULT '',
+    phone TEXT DEFAULT '',
+    is_phone_verified INTEGER DEFAULT 0,
     password TEXT NOT NULL,
     email TEXT UNIQUE NOT NULL,
     is_staff INTEGER DEFAULT 0,
     is_superuser INTEGER DEFAULT 0,
     admin_sections TEXT DEFAULT '[]',
     role TEXT DEFAULT 'user'
+  );
+
+  CREATE TABLE IF NOT EXISTS forms_otpcode (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    username TEXT DEFAULT '',
+    phone TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    code TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    payload_json TEXT DEFAULT '',
+    attempts INTEGER DEFAULT 0,
+    is_verified INTEGER DEFAULT 0,
+    consumed INTEGER DEFAULT 0,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    verified_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS forms_mainregistration (
@@ -44,7 +64,7 @@ db.exec(`
     mosque_postalcode TEXT NOT NULL,
     mosque_address TEXT NOT NULL,
     mosque_phone TEXT DEFAULT '',
-    created_phone TEXT UNIQUE NOT NULL,
+    created_phone TEXT DEFAULT '',
     create_date TEXT
   );
 
@@ -222,6 +242,15 @@ try {
   if (!userCols.includes('role')) {
     db.exec("ALTER TABLE forms_signup ADD COLUMN role TEXT DEFAULT 'user'");
   }
+  if (!userCols.includes('full_name')) {
+    db.exec("ALTER TABLE forms_signup ADD COLUMN full_name TEXT DEFAULT ''");
+  }
+  if (!userCols.includes('phone')) {
+    db.exec("ALTER TABLE forms_signup ADD COLUMN phone TEXT DEFAULT ''");
+  }
+  if (!userCols.includes('is_phone_verified')) {
+    db.exec('ALTER TABLE forms_signup ADD COLUMN is_phone_verified INTEGER DEFAULT 0');
+  }
   // Ensure existing staff superusers created before is_superuser column retain superuser rights
   const superCnt = db.prepare('SELECT COUNT(*) AS cnt FROM forms_signup WHERE is_superuser = 1').get() as any;
   if (Number(superCnt?.cnt || 0) === 0) {
@@ -229,6 +258,41 @@ try {
   }
 } catch (e) {
   console.warn('Signup columns migration check:', e);
+}
+
+// Migrate existing forms_mainregistration table to remove UNIQUE NOT NULL from created_phone
+try {
+  const mainTableSql = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'forms_mainregistration'")
+    .get() as any;
+  if (mainTableSql?.sql && /created_phone\s+TEXT\s+UNIQUE/i.test(String(mainTableSql.sql))) {
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      BEGIN TRANSACTION;
+      CREATE TABLE forms_mainregistration_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        registration_id INTEGER NOT NULL,
+        mosque_name TEXT NOT NULL,
+        mosque_id INTEGER NOT NULL,
+        mosque_Capacity INTEGER NOT NULL,
+        mosque_postalcode TEXT NOT NULL,
+        mosque_address TEXT NOT NULL,
+        mosque_phone TEXT DEFAULT '',
+        created_phone TEXT DEFAULT '',
+        create_date TEXT
+      );
+      INSERT INTO forms_mainregistration_new
+        (id, registration_id, mosque_name, mosque_id, mosque_Capacity, mosque_postalcode, mosque_address, mosque_phone, created_phone, create_date)
+      SELECT id, registration_id, mosque_name, mosque_id, mosque_Capacity, mosque_postalcode, mosque_address, mosque_phone, COALESCE(created_phone, ''), create_date
+      FROM forms_mainregistration;
+      DROP TABLE forms_mainregistration;
+      ALTER TABLE forms_mainregistration_new RENAME TO forms_mainregistration;
+      COMMIT;
+      PRAGMA foreign_keys = ON;
+    `);
+  }
+} catch (e) {
+  console.warn('MainRegistration created_phone migration check:', e);
 }
 
 try {
@@ -554,53 +618,521 @@ app.get('/media/insurance_policies/:filename', (req, res) => {
   return res.sendFile(resolved);
 });
 
-app.post('/account/signin/', (req, res) => {
+const OTP_TTL_SECONDS = 120;
+const OTP_COOLDOWN_SECONDS = 60;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_MAX_PER_HOUR = 5;
+const ALLOWED_OTP_HOSTS = new Set(['console.melipayamak.com']);
+
+function normalizeIranMobile(raw: unknown): string {
+  let digits = normalizeDigits(raw).replace(/\D/g, '');
+  if (digits.startsWith('98') && digits.length === 12) {
+    digits = '0' + digits.slice(2);
+  }
+  return digits;
+}
+
+function isValidIranMobile(phone: string): boolean {
+  return /^09\d{9}$/.test(phone);
+}
+
+function maskPhone(phone: string): string {
+  const p = normalizeIranMobile(phone);
+  return p.length === 11 ? `${p.slice(0, 4)}***${p.slice(7)}` : p;
+}
+
+function hashOtpSalted(phone: string, purpose: string, code: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const digest = crypto.createHmac('sha256', salt).update(`${phone}:${purpose}:${code}`).digest('hex');
+  return `${salt}$${digest}`;
+}
+
+function verifyOtpSalted(phone: string, purpose: string, code: string, stored: string): boolean {
+  const sep = stored.indexOf('$');
+  if (sep <= 0) return false;
+  const salt = stored.slice(0, sep);
+  const expectedHex = stored.slice(sep + 1);
+  const actualHex = crypto.createHmac('sha256', salt).update(`${phone}:${purpose}:${code}`).digest('hex');
+  const a = Buffer.from(actualHex, 'hex');
+  const b = Buffer.from(expectedHex, 'hex');
+  if (a.length !== b.length || a.length === 0) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+async function sendOtpViaMelipayamak(
+  phone: string
+): Promise<{ code?: string; error?: string; status: number }> {
+  const rawUrl = (process.env.MELIPAYAMAK_OTP_URL || '').trim();
+  if (!rawUrl) {
+    return {
+      error: 'سرویس پیامک OTP روی سرور پیکربندی نشده است (متغیر MELIPAYAMAK_OTP_URL).',
+      status: 503,
+    };
+  }
+  let parsed: URL;
   try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return { error: 'آدرس سرویس پیامک OTP نامعتبر است.', status: 500 };
+  }
+  if (parsed.protocol !== 'https:' || !ALLOWED_OTP_HOSTS.has(parsed.hostname.toLowerCase())) {
+    return { error: 'آدرس سرویس پیامک OTP مجاز نیست.', status: 500 };
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const resp = await fetch(parsed.toString(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ to: phone }),
+      signal: controller.signal,
+    });
+    const body = (await resp.json().catch(() => ({}))) as any;
+    if (!resp.ok) {
+      const msg = String(body?.status || body?.message || '').trim();
+      return { error: msg || 'ارسال پیامک کد تأیید ناموفق بود.', status: 502 };
+    }
+    const codeDigits = normalizeDigits(body?.code || '').replace(/\D/g, '');
+    if (!codeDigits) {
+      const msg = String(body?.status || '').trim();
+      return { error: msg || 'پاسخ معتبری از سرویس پیامک دریافت نشد.', status: 502 };
+    }
+    return { code: codeDigits, status: 200 };
+  } catch {
+    return {
+      error: 'خطا در ارتباط با سرویس پیامک ملی‌پیامک. لطفاً کمی بعد دوباره تلاش کنید.',
+      status: 502,
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function issueOtpChallenge(params: {
+  phone: string;
+  purpose: 'signup' | 'login' | 'reset_password';
+  userId?: number | null;
+  username?: string;
+  payload?: Record<string, unknown>;
+}): Promise<{ ok: boolean; error?: string; status: number }> {
+  const phone = normalizeIranMobile(params.phone);
+  if (!isValidIranMobile(phone)) {
+    return { ok: false, error: 'شماره تلفن همراه باید ۱۱ رقم و با ۰۹ شروع شود.', status: 400 };
+  }
+
+  const nowMs = Date.now();
+  const latest = db
+    .prepare(
+      'SELECT created_at FROM forms_otpcode WHERE phone = ? AND purpose = ? ORDER BY id DESC LIMIT 1'
+    )
+    .get(phone, params.purpose) as any;
+
+  if (latest?.created_at) {
+    const elapsedSec = (nowMs - Date.parse(String(latest.created_at))) / 1000;
+    if (Number.isFinite(elapsedSec) && elapsedSec < OTP_COOLDOWN_SECONDS) {
+      const wait = Math.max(1, Math.ceil(OTP_COOLDOWN_SECONDS - elapsedSec));
+      return {
+        ok: false,
+        error: `لطفاً ${wait} ثانیه صبر کنید و دوباره درخواست کد دهید.`,
+        status: 429,
+      };
+    }
+  }
+
+  const oneHourAgoIso = new Date(nowMs - 3600 * 1000).toISOString();
+  const recentCntRow = db
+    .prepare('SELECT COUNT(*) AS cnt FROM forms_otpcode WHERE phone = ? AND created_at >= ?')
+    .get(phone, oneHourAgoIso) as any;
+  if (Number(recentCntRow?.cnt || 0) >= OTP_MAX_PER_HOUR) {
+    return {
+      ok: false,
+      error: 'تعداد درخواست‌های کد تأیید بیش از حد مجاز است. لطفاً یک ساعت دیگر تلاش کنید.',
+      status: 429,
+    };
+  }
+
+  const sms = await sendOtpViaMelipayamak(phone);
+  if (!sms.code) {
+    return { ok: false, error: sms.error || 'ارسال پیامک ناموفق بود.', status: sms.status };
+  }
+
+  // Invalidate previous unconsumed codes for same phone and purpose
+  db.prepare(
+    'UPDATE forms_otpcode SET consumed = 1 WHERE phone = ? AND purpose = ? AND consumed = 0'
+  ).run(phone, params.purpose);
+
+  const createdAt = new Date(nowMs).toISOString();
+  const expiresAt = new Date(nowMs + OTP_TTL_SECONDS * 1000).toISOString();
+  const codeHash = hashOtpSalted(phone, params.purpose, sms.code);
+  db.prepare(
+    `INSERT INTO forms_otpcode
+      (user_id, username, phone, purpose, code, code_hash, payload_json, attempts, is_verified, consumed, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, ?, ?)`
+  ).run(
+    params.userId ?? null,
+    params.username || '',
+    phone,
+    params.purpose,
+    sms.code,
+    codeHash,
+    params.payload ? JSON.stringify(params.payload) : '',
+    createdAt,
+    expiresAt
+  );
+
+  return { ok: true, status: 200 };
+}
+
+function verifyOtpChallenge(
+  phoneRaw: unknown,
+  purpose: 'signup' | 'login' | 'reset_password',
+  submittedCodeRaw: unknown
+): { ok: boolean; row?: any; error?: string; status: number } {
+  const phone = normalizeIranMobile(phoneRaw);
+  const codeDigits = normalizeDigits(submittedCodeRaw).replace(/\D/g, '');
+  if (!isValidIranMobile(phone) || !codeDigits) {
+    return { ok: false, error: 'شماره موبایل یا کد تأیید نامعتبر است.', status: 400 };
+  }
+
+  const otpRow = db
+    .prepare(
+      'SELECT * FROM forms_otpcode WHERE phone = ? AND purpose = ? AND consumed = 0 ORDER BY id DESC LIMIT 1'
+    )
+    .get(phone, purpose) as any;
+
+  if (!otpRow) {
+    return {
+      ok: false,
+      error: 'کد تأیید فعالی برای این شماره یافت نشد. لطفاً دوباره کد دریافت کنید.',
+      status: 400,
+    };
+  }
+
+  const nowMs = Date.now();
+  if (nowMs > Date.parse(String(otpRow.expires_at))) {
+    db.prepare('UPDATE forms_otpcode SET consumed = 1 WHERE id = ?').run(otpRow.id);
+    return {
+      ok: false,
+      error: 'مدت اعتبار کد تأیید به پایان رسیده است. لطفاً کد جدید دریافت کنید.',
+      status: 400,
+    };
+  }
+
+  const attempts = Number(otpRow.attempts || 0);
+  if (attempts >= OTP_MAX_ATTEMPTS) {
+    db.prepare('UPDATE forms_otpcode SET consumed = 1 WHERE id = ?').run(otpRow.id);
+    return {
+      ok: false,
+      error: 'تعداد تلاش‌های ناموفق بیش از حد مجاز بود. لطفاً کد جدید دریافت کنید.',
+      status: 429,
+    };
+  }
+
+  if (!verifyOtpSalted(phone, purpose, codeDigits, String(otpRow.code_hash || ''))) {
+    const nextAttempts = attempts + 1;
+    const lockNow = nextAttempts >= OTP_MAX_ATTEMPTS ? 1 : 0;
+    db.prepare('UPDATE forms_otpcode SET attempts = ?, consumed = ? WHERE id = ?').run(
+      nextAttempts,
+      lockNow,
+      otpRow.id
+    );
+    const remaining = Math.max(0, OTP_MAX_ATTEMPTS - nextAttempts);
+    if (remaining === 0) {
+      return {
+        ok: false,
+        error: 'کد تأیید بیش از حد اشتباه وارد شد. لطفاً کد جدید دریافت کنید.',
+        status: 429,
+      };
+    }
+    return {
+      ok: false,
+      error: `کد تأیید وارد شده اشتباه است (${remaining} تلاش باقی‌مانده).`,
+      status: 400,
+    };
+  }
+
+  db.prepare(
+    'UPDATE forms_otpcode SET is_verified = 1, consumed = 1, verified_at = ? WHERE id = ?'
+  ).run(new Date(nowMs).toISOString(), otpRow.id);
+
+  return { ok: true, row: otpRow, status: 200 };
+}
+
+function serializePortalUser(row: any, fallbackPhone = '') {
+  return {
+    id: String(row.id),
+    username: row.username,
+    fullName: row.full_name || row.username,
+    phone: row.phone || fallbackPhone || '',
+    isPhoneVerified: Boolean(Number(row.is_phone_verified || 0)),
+    email: row.email,
+    role: row.is_staff || row.role === 'auditor' ? 'auditor' : 'user',
+  };
+}
+
+// Step 1 of Signup: validate all 4 required fields and send OTP via Melipayamak
+app.post('/account/signin/', async (req, res) => {
+  try {
+    const fullName = String(req.body?.fullName || req.body?.full_name || '').trim();
     const username = String(req.body?.username || '').trim();
     const password = String(req.body?.password || '').trim();
+    const phone = normalizeIranMobile(req.body?.phone || '');
     const email = String(req.body?.email || '').trim() || `${username}@mosque.ir`;
-    const phone = normalizeDigits(req.body?.phone || '');
-    const fullName = String(req.body?.fullName || '').trim();
 
-    if (!username || !password) {
-      return res.status(400).json({ error: 'نام کاربری و کلمه عبور الزامی است.' });
+    if (!fullName) {
+      return res.status(400).json({ error: 'نام و نام خانوادگی نماینده مسجد الزامی است.' });
+    }
+    if (!username) {
+      return res.status(400).json({ error: 'نام کاربری الزامی است.' });
+    }
+    if (username.length > 20) {
+      return res.status(400).json({ error: 'نام کاربری نباید بیشتر از ۲۰ کاراکتر باشد.' });
+    }
+    if (!password || password.length < 6) {
+      return res.status(400).json({ error: 'رمز عبور الزامی است و باید حداقل ۶ کاراکتر باشد.' });
+    }
+    if (!isValidIranMobile(phone)) {
+      return res.status(400).json({ error: 'شماره تلفن همراه الزامی است و باید ۱۱ رقم و با ۰۹ شروع شود.' });
     }
 
-    const existing = db
+    const existingUser = db
       .prepare('SELECT id FROM forms_signup WHERE username = ? OR email = ?')
       .get(username, email);
-    if (existing) {
+    if (existingUser) {
       return res.status(400).json({ error: 'این نام کاربری یا ایمیل قبلاً در سامانه ثبت شده است.' });
+    }
+    const existingPhone = db
+      .prepare("SELECT id FROM forms_signup WHERE phone = ? AND phone != ''")
+      .get(phone);
+    if (existingPhone) {
+      return res.status(400).json({ error: 'این شماره تلفن همراه قبلاً در سامانه ثبت شده است.' });
     }
 
     const hashedPassword = hashPassword(password);
+    const issued = await issueOtpChallenge({
+      phone,
+      purpose: 'signup',
+      userId: null,
+      username,
+      payload: { full_name: fullName, username, password_hash: hashedPassword, phone, email },
+    });
+    if (!issued.ok) {
+      return res.status(issued.status).json({ error: issued.error });
+    }
+
+    return res.json({
+      success: true,
+      requiresOtp: true,
+      phone,
+      maskedPhone: maskPhone(phone),
+      expiresIn: OTP_TTL_SECONDS,
+      resendAfter: OTP_COOLDOWN_SECONDS,
+      csrfToken: crypto.randomBytes(24).toString('hex'),
+      message: 'کد تأیید پیامکی به شماره تلفن همراه شما ارسال شد.',
+    });
+  } catch (err: any) {
+    console.error('Signin OTP error:', err);
+    return res.status(500).json({ error: err.message || 'خطا در ثبت‌نام' });
+  }
+});
+
+// Step 2 of Signup: verify OTP and create user account
+app.post('/account/verify-signup-otp/', (req, res) => {
+  try {
+    const phone = normalizeIranMobile(req.body?.phone || '');
+    const code = String(req.body?.code || '').trim();
+
+    const verified = verifyOtpChallenge(phone, 'signup', code);
+    if (!verified.ok || !verified.row) {
+      return res.status(verified.status).json({ error: verified.error });
+    }
+
+    let pending: any = {};
+    try {
+      pending = JSON.parse(String(verified.row.payload_json || '{}'));
+    } catch {
+      pending = {};
+    }
+
+    const username = String(pending.username || '').trim();
+    const passwordHash = String(pending.password_hash || '').trim();
+    const fullName = String(pending.full_name || '').trim();
+    const email = String(pending.email || `${username}@mosque.ir`).trim();
+
+    if (!username || !passwordHash) {
+      return res.status(400).json({ error: 'اطلاعات ثبت‌نام منقضی شده است. لطفاً دوباره ثبت‌نام کنید.' });
+    }
+
+    const dup = db
+      .prepare("SELECT id FROM forms_signup WHERE username = ? OR email = ? OR (phone = ? AND phone != '')")
+      .get(username, email, phone);
+    if (dup) {
+      return res.status(400).json({ error: 'این نام کاربری یا شماره تلفن همراه قبلاً ثبت شده است.' });
+    }
+
     const info = db
-      .prepare('INSERT INTO forms_signup (username, password, email, is_staff, role) VALUES (?, ?, ?, 0, ?)')
-      .run(username, hashedPassword, email, 'user');
+      .prepare(
+        'INSERT INTO forms_signup (username, full_name, phone, is_phone_verified, password, email, is_staff, role) VALUES (?, ?, ?, 1, ?, ?, 0, ?)'
+      )
+      .run(username, fullName, phone, passwordHash, email, 'user');
     const newId = Number(info.lastInsertRowid);
+
+    db.prepare('UPDATE forms_otpcode SET user_id = ?, username = ? WHERE id = ?').run(
+      newId,
+      username,
+      verified.row.id
+    );
 
     const token = signSessionToken(newId, username);
     setSessionCookie(req, res, token);
 
-    const user = {
-      id: String(newId),
-      username,
-      fullName: fullName || username,
-      phone,
-      email,
-      role: 'user',
-    };
-
-    res.json({
+    const createdRow = db.prepare('SELECT * FROM forms_signup WHERE id = ?').get(newId) as any;
+    return res.json({
       success: true,
-      user,
+      user: serializePortalUser(createdRow),
       token,
       csrfToken: crypto.randomBytes(24).toString('hex'),
-      message: 'ثبت‌نام با موفقیت انجام شد',
+      message: 'شماره موبایل تأیید شد و ثبت‌نام با موفقیت انجام گردید.',
     });
   } catch (err: any) {
-    console.error('Signin error:', err);
-    res.status(500).json({ error: err.message || 'خطا در ثبت‌نام' });
+    console.error('Verify signup OTP error:', err);
+    return res.status(500).json({ error: err.message || 'خطا در تأیید کد' });
+  }
+});
+
+// Send OTP for login or password reset
+app.post('/account/otp/send/', async (req, res) => {
+  try {
+    const phone = normalizeIranMobile(req.body?.phone || '');
+    const purpose = String(req.body?.purpose || '').trim();
+    if (purpose !== 'login' && purpose !== 'reset_password') {
+      return res.status(400).json({ error: 'نوع درخواست کد تأیید نامعتبر است.' });
+    }
+    if (!isValidIranMobile(phone)) {
+      return res.status(400).json({ error: 'شماره تلفن همراه باید ۱۱ رقم و با ۰۹ شروع شود.' });
+    }
+
+    const userRow = db
+      .prepare("SELECT id, username FROM forms_signup WHERE phone = ? AND phone != '' LIMIT 1")
+      .get(phone) as any;
+    if (!userRow) {
+      return res.status(404).json({ error: 'حساب کاربری با این شماره تلفن همراه یافت نشد.' });
+    }
+
+    const issued = await issueOtpChallenge({
+      phone,
+      purpose,
+      userId: Number(userRow.id),
+      username: String(userRow.username),
+    });
+    if (!issued.ok) {
+      return res.status(issued.status).json({ error: issued.error });
+    }
+
+    return res.json({
+      success: true,
+      phone,
+      maskedPhone: maskPhone(phone),
+      expiresIn: OTP_TTL_SECONDS,
+      resendAfter: OTP_COOLDOWN_SECONDS,
+      message: 'کد تأیید پیامکی با موفقیت ارسال شد.',
+    });
+  } catch (err: any) {
+    console.error('Send OTP error:', err);
+    return res.status(500).json({ error: err.message || 'خطا در ارسال کد تأیید' });
+  }
+});
+
+// Verify OTP and log in
+app.post('/account/otp/login/', (req, res) => {
+  try {
+    const phone = normalizeIranMobile(req.body?.phone || '');
+    const code = String(req.body?.code || '').trim();
+
+    const verified = verifyOtpChallenge(phone, 'login', code);
+    if (!verified.ok || !verified.row) {
+      return res.status(verified.status).json({ error: verified.error });
+    }
+
+    const userRow = db
+      .prepare("SELECT * FROM forms_signup WHERE phone = ? AND phone != '' LIMIT 1")
+      .get(phone) as any;
+    if (!userRow) {
+      return res.status(404).json({ error: 'حساب کاربری با این شماره یافت نشد.' });
+    }
+
+    db.prepare('UPDATE forms_signup SET is_phone_verified = 1 WHERE id = ?').run(userRow.id);
+    db.prepare('UPDATE forms_otpcode SET user_id = ?, username = ? WHERE id = ?').run(
+      userRow.id,
+      userRow.username,
+      verified.row.id
+    );
+
+    const token = signSessionToken(Number(userRow.id), userRow.username);
+    setSessionCookie(req, res, token);
+
+    const firstMosque = db
+      .prepare('SELECT created_phone FROM forms_mainregistration WHERE registration_id = ? ORDER BY id DESC LIMIT 1')
+      .get(userRow.id) as any;
+
+    return res.json({
+      success: true,
+      user: serializePortalUser({ ...userRow, is_phone_verified: 1 }, firstMosque?.created_phone || ''),
+      token,
+      csrfToken: crypto.randomBytes(24).toString('hex'),
+      message: 'ورود با رمز یکبار مصرف موفقیت‌آمیز بود.',
+    });
+  } catch (err: any) {
+    console.error('OTP login error:', err);
+    return res.status(500).json({ error: err.message || 'خطا در ورود با کد یکبار مصرف' });
+  }
+});
+
+// Confirm password reset using OTP
+app.post('/account/password-reset/confirm/', (req, res) => {
+  try {
+    const phone = normalizeIranMobile(req.body?.phone || '');
+    const code = String(req.body?.code || '').trim();
+    const newPassword = String(req.body?.newPassword || req.body?.new_password || '').trim();
+    const confirmPassword = String(req.body?.confirmPassword || req.body?.confirm_password || '').trim();
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({ error: 'رمز عبور جدید باید حداقل ۶ کاراکتر باشد.' });
+    }
+    if (confirmPassword && newPassword !== confirmPassword) {
+      return res.status(400).json({ error: 'رمز عبور جدید و تکرار آن مطابقت ندارند.' });
+    }
+
+    const verified = verifyOtpChallenge(phone, 'reset_password', code);
+    if (!verified.ok || !verified.row) {
+      return res.status(verified.status).json({ error: verified.error });
+    }
+
+    const userRow = db
+      .prepare("SELECT * FROM forms_signup WHERE phone = ? AND phone != '' LIMIT 1")
+      .get(phone) as any;
+    if (!userRow) {
+      return res.status(404).json({ error: 'حساب کاربری با این شماره یافت نشد.' });
+    }
+
+    db.prepare('UPDATE forms_signup SET password = ?, is_phone_verified = 1 WHERE id = ?').run(
+      hashPassword(newPassword),
+      userRow.id
+    );
+    db.prepare('UPDATE forms_otpcode SET user_id = ?, username = ? WHERE id = ?').run(
+      userRow.id,
+      userRow.username,
+      verified.row.id
+    );
+
+    return res.json({
+      success: true,
+      message: 'رمز عبور جدید با موفقیت ثبت شد. اکنون می‌توانید وارد شوید.',
+    });
+  } catch (err: any) {
+    console.error('Password reset error:', err);
+    return res.status(500).json({ error: err.message || 'خطا در بازیابی رمز عبور' });
   }
 });
 
@@ -628,18 +1160,9 @@ app.post('/account/login/', (req, res) => {
       .prepare('SELECT created_phone FROM forms_mainregistration WHERE registration_id = ? ORDER BY id DESC LIMIT 1')
       .get(row.id) as any;
 
-    const user = {
-      id: String(row.id),
-      username: row.username,
-      fullName: row.username,
-      phone: firstMosque?.created_phone || '',
-      email: row.email,
-      role: row.is_staff || row.role === 'auditor' ? 'auditor' : 'user',
-    };
-
     res.json({
       success: true,
-      user,
+      user: serializePortalUser(row, firstMosque?.created_phone || ''),
       token,
       csrfToken: crypto.randomBytes(24).toString('hex'),
       message: 'ورود موفقیت‌آمیز بود',
@@ -791,8 +1314,9 @@ app.get('/api/user-data/', (req, res) => {
         id: String(userRow.id),
         username: userRow.username,
         email: userRow.email,
-        phone: mosquesRows[0]?.created_phone || '',
-        fullName: userRow.username,
+        phone: userRow.phone || mosquesRows[0]?.created_phone || '',
+        fullName: userRow.full_name || userRow.username,
+        isPhoneVerified: Boolean(Number(userRow.is_phone_verified || 0)),
         role: userRow.is_staff || userRow.role === 'auditor' ? 'auditor' : 'user',
       },
       mosques,
@@ -840,8 +1364,8 @@ app.post('/account/mainform/', (req, res) => {
     const postal = normalizeDigits(mosque_postalcode).replace(/\D/g, '').slice(0, 11).padEnd(10, '0');
     const phoneFixed = normalizeDigits(mosque_phone).replace(/\D/g, '').slice(0, 11);
     const mobile = normalizeDigits(created_phone).replace(/\D/g, '').slice(0, 11);
-    if (mobile.length < 11) {
-      return res.status(400).json({ error: 'شماره تلفن همراه نماینده باید ۱۱ رقمی باشد.' });
+    if (mobile.length > 0 && mobile.length < 11) {
+      return res.status(400).json({ error: 'در صورت وارد کردن شماره تلفن همراه نماینده، باید ۱۱ رقمی باشد.' });
     }
 
     let targetId = mosqueId ? parseInt(normalizeDigits(mosqueId), 10) : null;

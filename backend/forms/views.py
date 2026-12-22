@@ -24,10 +24,20 @@ from .forms import (
 from .models import (
     BuildingInformation,
     MainRegistration,
+    OtpCode,
     PersonInfo,
     Signup,
     TrusteesBoard,
     question,
+)
+from .otp_service import (
+    OTP_COOLDOWN_SECONDS,
+    OTP_TTL_SECONDS,
+    is_valid_iran_mobile,
+    issue_otp,
+    mask_phone,
+    normalize_phone,
+    verify_otp,
 )
 
 
@@ -140,11 +150,14 @@ def _is_django_admin_username(username):
 
 
 def _serialize_user(signup_obj, phone=''):
+    resolved_phone = getattr(signup_obj, 'phone', '') or phone or ''
+    resolved_name = getattr(signup_obj, 'full_name', '') or signup_obj.username
     return {
         'id': str(signup_obj.id),
         'username': signup_obj.username,
-        'fullName': signup_obj.username,
-        'phone': phone or '',
+        'fullName': resolved_name,
+        'phone': resolved_phone,
+        'isPhoneVerified': bool(getattr(signup_obj, 'is_phone_verified', False)),
         'email': signup_obj.email,
         'role': 'auditor' if _is_django_admin_username(signup_obj.username) else 'user',
     }
@@ -172,37 +185,56 @@ def signin(request):
         if payload is None:
             return JsonResponse({'error': 'ساختار داده ارسالی نامعتبر است.'}, status=400)
 
+        full_name = str(payload.get('fullName') or payload.get('full_name') or '').strip()
         username = str(payload.get('username') or '').strip()
         password = str(payload.get('password') or '').strip()
+        phone = normalize_phone(payload.get('phone') or '')
         email = str(payload.get('email') or '').strip() or f'{username}@mosque.ir'
-        phone = _normalize_digits(payload.get('phone') or '')
 
-        if not username or not password:
-            return JsonResponse({'error': 'نام کاربری و رمز عبور الزامی است.'}, status=400)
+        if not full_name:
+            return JsonResponse({'error': 'نام و نام خانوادگی نماینده مسجد الزامی است.'}, status=400)
+        if not username:
+            return JsonResponse({'error': 'نام کاربری الزامی است.'}, status=400)
         if len(username) > 20:
             return JsonResponse({'error': 'نام کاربری نباید بیشتر از ۲۰ کاراکتر باشد.'}, status=400)
+        if not password or len(password) < 6:
+            return JsonResponse({'error': 'رمز عبور الزامی است و باید حداقل ۶ کاراکتر باشد.'}, status=400)
+        if not is_valid_iran_mobile(phone):
+            return JsonResponse({'error': 'شماره تلفن همراه الزامی است و باید ۱۱ رقم و با ۰۹ شروع شود.'}, status=400)
         if Signup.objects.filter(username=username).exists():
             return JsonResponse({'error': 'این نام کاربری قبلاً ثبت شده است.'}, status=400)
+        if Signup.objects.filter(phone=phone).exists():
+            return JsonResponse({'error': 'این شماره تلفن همراه قبلاً در سامانه ثبت شده است.'}, status=400)
         if Signup.objects.filter(email=email).exists():
             return JsonResponse({'error': 'این ایمیل قبلاً ثبت شده است.'}, status=400)
 
-        try:
-            user = Signup.objects.create(
-                username=username,
-                password=make_password(password),
-                email=email,
-            )
-        except IntegrityError:
-            return JsonResponse({'error': 'نام کاربری یا ایمیل تکراری است.'}, status=400)
+        pending_payload = {
+            'full_name': full_name,
+            'username': username,
+            'password_hash': make_password(password),
+            'phone': phone,
+            'email': email,
+        }
+        otp_obj, err, status_code = issue_otp(
+            phone=phone,
+            purpose='signup',
+            user=None,
+            username=username,
+            payload=pending_payload,
+        )
+        if err:
+            return JsonResponse({'error': err}, status=status_code)
 
-        request.session['username'] = user.username
-        request.session['is_logged_in'] = True
         return JsonResponse(
             {
                 'success': True,
-                'user': _serialize_user(user, phone=phone),
+                'requiresOtp': True,
+                'phone': phone,
+                'maskedPhone': mask_phone(phone),
+                'expiresIn': OTP_TTL_SECONDS,
+                'resendAfter': OTP_COOLDOWN_SECONDS,
                 'csrfToken': get_token(request),
-                'message': 'ثبت‌نام با موفقیت انجام شد.',
+                'message': 'کد تأیید پیامکی به شماره تلفن همراه شما ارسال شد.',
             }
         )
 
@@ -219,6 +251,186 @@ def signin(request):
     else:
         form = SignupForm()
     return render(request, 'signinpage.html', {'form': form})
+
+
+def verify_signup_otp(request):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'متد مجاز نیست.'}, status=405)
+    payload = _parse_json_body(request)
+    if payload is None:
+        return JsonResponse({'error': 'ساختار داده ارسالی نامعتبر است.'}, status=400)
+
+    phone = normalize_phone(payload.get('phone') or '')
+    code = str(payload.get('code') or '').strip()
+
+    otp_obj, err, status_code = verify_otp(phone, 'signup', code)
+    if err:
+        return JsonResponse({'error': err}, status=status_code)
+
+    try:
+        pending = json.loads(otp_obj.payload_json or '{}')
+    except ValueError:
+        pending = {}
+
+    username = str(pending.get('username') or '').strip()
+    password_hash = str(pending.get('password_hash') or '').strip()
+    full_name = str(pending.get('full_name') or '').strip()
+    email = str(pending.get('email') or f'{username}@mosque.ir').strip()
+
+    if not username or not password_hash:
+        return JsonResponse({'error': 'اطلاعات ثبت‌نام منقضی شده است. لطفاً مجدداً ثبت‌نام کنید.'}, status=400)
+
+    if Signup.objects.filter(username=username).exists() or Signup.objects.filter(phone=phone).exists():
+        return JsonResponse({'error': 'این نام کاربری یا شماره موبایل قبلاً ثبت شده است.'}, status=400)
+
+    try:
+        user = Signup.objects.create(
+            username=username,
+            full_name=full_name,
+            phone=phone,
+            is_phone_verified=True,
+            password=password_hash,
+            email=email,
+        )
+    except IntegrityError:
+        return JsonResponse({'error': 'نام کاربری، شماره موبایل یا ایمیل تکراری است.'}, status=400)
+
+    otp_obj.user = user
+    otp_obj.username = user.username
+    otp_obj.save(update_fields=['user', 'username'])
+
+    request.session['username'] = user.username
+    request.session['is_logged_in'] = True
+    return JsonResponse(
+        {
+            'success': True,
+            'user': _serialize_user(user, phone=phone),
+            'csrfToken': get_token(request),
+            'message': 'شماره موبایل تأیید شد و ثبت‌نام شما با موفقیت انجام گردید.',
+        }
+    )
+
+
+def send_otp(request):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'متد مجاز نیست.'}, status=405)
+    payload = _parse_json_body(request)
+    if payload is None:
+        return JsonResponse({'error': 'ساختار داده ارسالی نامعتبر است.'}, status=400)
+
+    phone = normalize_phone(payload.get('phone') or '')
+    purpose = str(payload.get('purpose') or '').strip()
+    if purpose not in ('login', 'reset_password'):
+        return JsonResponse({'error': 'نوع درخواست کد تأیید نامعتبر است.'}, status=400)
+    if not is_valid_iran_mobile(phone):
+        return JsonResponse({'error': 'شماره تلفن همراه باید ۱۱ رقم و با ۰۹ شروع شود.'}, status=400)
+
+    user = Signup.objects.filter(phone=phone).first()
+    if not user:
+        return JsonResponse({'error': 'حساب کاربری با این شماره تلفن همراه یافت نشد.'}, status=404)
+
+    _, err, status_code = issue_otp(
+        phone=phone,
+        purpose=purpose,
+        user=user,
+        username=user.username,
+    )
+    if err:
+        return JsonResponse({'error': err}, status=status_code)
+
+    return JsonResponse(
+        {
+            'success': True,
+            'phone': phone,
+            'maskedPhone': mask_phone(phone),
+            'expiresIn': OTP_TTL_SECONDS,
+            'resendAfter': OTP_COOLDOWN_SECONDS,
+            'message': 'کد تأیید پیامکی با موفقیت ارسال شد.',
+        }
+    )
+
+
+def otp_login(request):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'متد مجاز نیست.'}, status=405)
+    payload = _parse_json_body(request)
+    if payload is None:
+        return JsonResponse({'error': 'ساختار داده ارسالی نامعتبر است.'}, status=400)
+
+    phone = normalize_phone(payload.get('phone') or '')
+    code = str(payload.get('code') or '').strip()
+
+    otp_obj, err, status_code = verify_otp(phone, 'login', code)
+    if err:
+        return JsonResponse({'error': err}, status=status_code)
+
+    user = Signup.objects.filter(phone=phone).first()
+    if not user:
+        return JsonResponse({'error': 'حساب کاربری با این شماره یافت نشد.'}, status=404)
+
+    if not user.is_phone_verified:
+        user.is_phone_verified = True
+        user.save(update_fields=['is_phone_verified'])
+
+    otp_obj.user = user
+    otp_obj.username = user.username
+    otp_obj.save(update_fields=['user', 'username'])
+
+    request.session['username'] = user.username
+    request.session['is_logged_in'] = True
+    first_mosque = MainRegistration.objects.filter(registration=user).first()
+    return JsonResponse(
+        {
+            'success': True,
+            'user': _serialize_user(user, phone=user.phone or (first_mosque.created_phone if first_mosque else '')),
+            'csrfToken': get_token(request),
+            'message': 'ورود با رمز یکبار مصرف با موفقیت انجام شد.',
+        }
+    )
+
+
+def password_reset_confirm(request):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'متد مجاز نیست.'}, status=405)
+    payload = _parse_json_body(request)
+    if payload is None:
+        return JsonResponse({'error': 'ساختار داده ارسالی نامعتبر است.'}, status=400)
+
+    phone = normalize_phone(payload.get('phone') or '')
+    code = str(payload.get('code') or '').strip()
+    new_password = str(payload.get('newPassword') or payload.get('new_password') or '').strip()
+    confirm_password = str(payload.get('confirmPassword') or payload.get('confirm_password') or '').strip()
+
+    if len(new_password) < 6:
+        return JsonResponse({'error': 'رمز عبور جدید باید حداقل ۶ کاراکتر باشد.'}, status=400)
+    if confirm_password and new_password != confirm_password:
+        return JsonResponse({'error': 'رمز عبور جدید و تکرار آن مطابقت ندارند.'}, status=400)
+
+    otp_obj, err, status_code = verify_otp(phone, 'reset_password', code)
+    if err:
+        return JsonResponse({'error': err}, status=status_code)
+
+    user = Signup.objects.filter(phone=phone).first()
+    if not user:
+        return JsonResponse({'error': 'حساب کاربری با این شماره یافت نشد.'}, status=404)
+
+    user.password = make_password(new_password)
+    if not user.is_phone_verified:
+        user.is_phone_verified = True
+        user.save(update_fields=['password', 'is_phone_verified'])
+    else:
+        user.save(update_fields=['password'])
+
+    otp_obj.user = user
+    otp_obj.username = user.username
+    otp_obj.save(update_fields=['user', 'username'])
+
+    return JsonResponse(
+        {
+            'success': True,
+            'message': 'رمز عبور جدید با موفقیت ثبت شد. اکنون می‌توانید وارد شوید.',
+        }
+    )
 
 
 def login(request):
@@ -245,7 +457,7 @@ def login(request):
         return JsonResponse(
             {
                 'success': True,
-                'user': _serialize_user(user, phone=first_mosque.created_phone if first_mosque else ''),
+                'user': _serialize_user(user, phone=user.phone or (first_mosque.created_phone if first_mosque else '')),
                 'csrfToken': get_token(request),
                 'message': 'ورود با موفقیت انجام شد.',
             }
@@ -356,8 +568,8 @@ def MainRegistration_view(request):
         address = str(payload.get('mosque_address') or '').strip()[:200] or 'ثبت نشده'
         mosque_phone = re.sub(r'\D', '', _normalize_digits(payload.get('mosque_phone') or ''))[:11]
         created_phone = re.sub(r'\D', '', _normalize_digits(payload.get('created_phone') or ''))[:11]
-        if len(created_phone) < 11:
-            return JsonResponse({'error': 'شماره تلفن همراه نماینده باید ۱۱ رقمی باشد.'}, status=400)
+        if created_phone and len(created_phone) < 11:
+            return JsonResponse({'error': 'در صورت وارد کردن شماره تلفن همراه نماینده، باید ۱۱ رقمی باشد.'}, status=400)
 
         try:
             if selected:

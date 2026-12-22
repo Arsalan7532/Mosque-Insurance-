@@ -248,9 +248,12 @@ export async function buildInsuranceWorkbookBuffer(
         .prepare('SELECT * FROM Insurance_endorsementrequest WHERE insurance_id = ? ORDER BY id DESC')
         .all(ins.id) as any[];
 
-      addSectionTitle(ws, '۱. اطلاعات بیمه‌نامه و وضعیت پرونده', 4);
+      const headerRow = ws.addRow(['عنوان اطلاعات', 'مقدار ثبت‌شده']);
+      styleHeaderRow(headerRow);
+
+      addSectionTitle(ws, '۱. اطلاعات بیمه‌نامه و وضعیت پرونده', 2);
       addKeyValuePairs(ws, [
-        ['شناسه رکورد', ins.id],
+        ['شناسه رکورد بیمه‌نامه', ins.id],
         ['کد رهگیری بیمه‌نامه', ins.tracking_code || '—'],
         ['وضعیت پرونده', STATUS_LABELS[String(ins.status || '')] || ins.status || '—'],
         ['مبلغ حق بیمه (تومان)', Number(ins.premium_quote || 0)],
@@ -265,62 +268,62 @@ export async function buildInsuranceWorkbookBuffer(
       ]);
       ws.addRow([]);
 
-      addSectionTitle(ws, '۲. اطلاعات کاربر ثبت‌کننده', 4);
+      addSectionTitle(ws, '۲. اطلاعات کاربر ثبت‌کننده (User)', 2);
       addKeyValuePairs(ws, [
         ['شناسه کاربر', user?.id ?? '—'],
         ['نام کاربری', user?.username ?? '—'],
-        ['ایمیل', user?.email ?? '—'],
+        ['ایمیل کاربر', user?.email ?? '—'],
       ]);
       ws.addRow([]);
 
-      addSectionTitle(ws, '۳. مشخصات مسجد', 4);
+      addSectionTitle(ws, '۳. مشخصات مسجد', 2);
       addKeyValuePairs(ws, [
         ['نام مسجد', mosque?.mosque_name ?? '—'],
-        ['کد مسجد', mosque?.mosque_id ?? '—'],
-        ['ظرفیت مسجد (نفر)', mosque?.mosque_Capacity ?? '—'],
-        ['کد پستی', mosque?.mosque_postalcode ?? '—'],
-        ['نشانی کامل', mosque?.mosque_address ?? '—'],
+        ['کد شناسایی مسجد', mosque?.mosque_id ?? '—'],
+        ['ظرفیت نمازگزار (نفر)', mosque?.mosque_Capacity ?? '—'],
+        ['کد پستی مسجد', mosque?.mosque_postalcode ?? '—'],
+        ['آدرس کامل مسجد', mosque?.mosque_address ?? '—'],
         ['تلفن ثابت مسجد', mosque?.mosque_phone ?? '—'],
-        ['موبایل نماینده', mosque?.created_phone ?? '—'],
+        ['تلفن همراه نماینده', mosque?.created_phone || '—'],
         ['تاریخ ثبت مسجد', mosque?.create_date ?? '—'],
       ]);
       ws.addRow([]);
 
-      addSectionTitle(ws, '۴. اطلاعات ساختمان مسجد', 4);
+      addSectionTitle(ws, '۴. اطلاعات ساختمان مسجد', 2);
       addKeyValuePairs(ws, [
         ['مساحت کل زمین (مترمربع)', building?.total_land_area ?? '—'],
         ['مساحت کل زیربنا (مترمربع)', building?.total_bulding_area ?? '—'],
         ['نوع کاربری', building?.user_type ?? '—'],
         ['نوع سازه', building?.structure_type ?? '—'],
-        ['عمر بنا (سال)', building?.structure_age ?? '—'],
+        ['عمر / قدمت بنا (سال)', building?.structure_age ?? '—'],
         ['متراژ سازه (مترمربع)', building?.structure_meterage ?? '—'],
       ]);
       ws.addRow([]);
 
-      addSectionTitle(ws, '۵. مشخصات هیأت امنا', 4);
+      addSectionTitle(ws, '۵. مشخصات هیأت امنا', 2);
       addKeyValuePairs(ws, [
         ['تعداد اعضای هیأت امنا', trustees?.number_TrusteesBoard ?? '—'],
-        ['نام رئیس هیأت امنا', trustees?.boss_fullname ?? '—'],
-        ['کد ملی رئیس', trustees?.boss_nationalcode ?? '—'],
-        ['شماره تماس رئیس', trustees?.boss_phone ?? '—'],
-        ['تاریخ تولد رئیس', trustees?.boss_birthday ?? '—'],
-        ['نام دبیر هیأت امنا', trustees?.secretary_fullname ?? '—'],
-        ['کد ملی دبیر', trustees?.secretary_nationalcode ?? '—'],
-        ['شماره تماس دبیر', trustees?.secretary_phone ?? '—'],
-        ['تاریخ تولد دبیر', trustees?.secretary_birthday ?? '—'],
+        ['نام و نام خانوادگی رئیس هیأت امنا', trustees?.boss_fullname ?? '—'],
+        ['کد ملی رئیس هیأت امنا', trustees?.boss_nationalcode ?? '—'],
+        ['شماره تماس رئیس هیأت امنا', trustees?.boss_phone ?? '—'],
+        ['تاریخ تولد رئیس هیأت امنا', trustees?.boss_birthday ?? '—'],
+        ['نام و نام خانوادگی دبیر هیأت امنا', trustees?.secretary_fullname ?? '—'],
+        ['کد ملی دبیر هیأت امنا', trustees?.secretary_nationalcode ?? '—'],
+        ['شماره تماس دبیر هیأت امنا', trustees?.secretary_phone ?? '—'],
+        ['تاریخ تولد دبیر هیأت امنا', trustees?.secretary_birthday ?? '—'],
       ]);
       ws.addRow([]);
 
-      addSectionTitle(ws, '۶. پرسشنامه ایمنی و مالکیت', 4);
+      addSectionTitle(ws, '۶. پرسشنامه ایمنی و مالکیت', 2);
       addKeyValuePairs(ws, [
         ['بیمه حوادث', qRow ? yesNo(qRow.bimeHavades) : '—'],
-        ['داخل رهن', qRow ? yesNo(qRow.dakhelRahn) : '—'],
-        ['داخل واگذار', qRow ? yesNo(qRow.dakhelVagozar) : '—'],
-        ['خارج مالک', qRow ? yesNo(qRow.kharejMalek) : '—'],
+        ['رهن ساختمان در داخل', qRow ? yesNo(qRow.dakhelRahn) : '—'],
+        ['واگذاری ساختمان در داخل', qRow ? yesNo(qRow.dakhelVagozar) : '—'],
+        ['مالک فضای خارج از مسجد', qRow ? yesNo(qRow.kharejMalek) : '—'],
       ]);
       ws.addRow([]);
 
-      addSectionTitle(ws, '۷. پوشش‌های بیمه‌ای انتخاب‌شده (Coverage)', 4);
+      addSectionTitle(ws, '۷. پوشش‌های بیمه‌ای انتخاب‌شده (Coverage)', 2);
       if (cov) {
         addKeyValuePairs(ws, [
           ['حوادث ناشی از وسایل نقلیه موتوری', yesNo(cov.vahanele_motori)],
@@ -349,35 +352,53 @@ export async function buildInsuranceWorkbookBuffer(
       }
       ws.addRow([]);
 
-      addSectionTitle(ws, '۸. لیست خادمین مسجد', 4);
-      addTable(
-        ws,
-        ['ردیف', 'شماره خادم', 'نام و نام خانوادگی', 'سمت / نقش'],
-        persons.map((p, idx) => [idx + 1, p.servan_number, p.fullname_servan, p.person_role])
-      );
+      addSectionTitle(ws, '۸. لیست خادمین مسجد', 2);
+      const servantPairs: Array<[string, unknown]> = [['تعداد کل خادمین ثبت‌شده', persons.length]];
+      if (persons.length > 0) {
+        persons.forEach((p, idx) => {
+          servantPairs.push([`خادم ${idx + 1} - نام و نام خانوادگی`, p.fullname_servan]);
+          servantPairs.push([`خادم ${idx + 1} - سمت / نقش`, p.person_role]);
+          servantPairs.push([`خادم ${idx + 1} - تعداد/شماره خادم`, p.servan_number]);
+        });
+      } else {
+        servantPairs.push(['خادمین', 'موردی ثبت نشده است']);
+      }
+      addKeyValuePairs(ws, servantPairs);
       ws.addRow([]);
 
-      addSectionTitle(ws, '۹. سوابق پرداخت بانکی', 4);
-      addTable(
-        ws,
-        ['شناسه پرداخت', 'مبلغ (تومان)', 'وضعیت', 'کد پیگیری بانکی (RefID)'],
-        payments.map((pay) => [pay.id, Number(pay.amount || 0), pay.status, pay.ref_id || pay.authority || '—'])
-      );
+      addSectionTitle(ws, '۹. سوابق پرداخت بانکی', 2);
+      const paymentPairs: Array<[string, unknown]> = [];
+      if (payments.length > 0) {
+        payments.forEach((pay, idx) => {
+          paymentPairs.push([`پرداخت ${idx + 1} - شناسه`, pay.id]);
+          paymentPairs.push([`پرداخت ${idx + 1} - مبلغ (تومان)`, Number(pay.amount || 0)]);
+          paymentPairs.push([`پرداخت ${idx + 1} - وضعیت`, pay.status]);
+          paymentPairs.push([`پرداخت ${idx + 1} - کد پیگیری بانکی (RefID)`, pay.ref_id || pay.authority || '—']);
+          paymentPairs.push([`پرداخت ${idx + 1} - تاریخ ثبت`, pay.created_at || '—']);
+        });
+      } else {
+        paymentPairs.push(['سوابق پرداخت', 'موردی ثبت نشده است']);
+      }
+      addKeyValuePairs(ws, paymentPairs);
       ws.addRow([]);
 
-      addSectionTitle(ws, '۱۰. درخواست‌های الحاقیه', 4);
-      addTable(
-        ws,
-        ['شماره الحاقیه', 'نوع تغییر', 'وضعیت', 'شرح درخواست'],
-        endorsements.map((e) => [
-          e.endorsement_number || `#${e.id}`,
-          e.request_type,
-          ENDORSEMENT_STATUS_LABELS[String(e.status || '')] || e.status,
-          e.details,
-        ])
-      );
+      addSectionTitle(ws, '۱۰. درخواست‌های الحاقیه', 2);
+      const endPairs: Array<[string, unknown]> = [];
+      if (endorsements.length > 0) {
+        endorsements.forEach((e, idx) => {
+          endPairs.push([`الحاقیه ${idx + 1} - شماره`, e.endorsement_number || `#${e.id}`]);
+          endPairs.push([`الحاقیه ${idx + 1} - نوع تغییر`, e.request_type]);
+          endPairs.push([`الحاقیه ${idx + 1} - وضعیت`, ENDORSEMENT_STATUS_LABELS[String(e.status || '')] || e.status]);
+          endPairs.push([`الحاقیه ${idx + 1} - مابه‌التفاوت (تومان)`, Number(e.premium_difference || 0)]);
+          endPairs.push([`الحاقیه ${idx + 1} - شرح درخواست`, e.details]);
+        });
+      } else {
+        endPairs.push(['درخواست‌های الحاقیه', 'موردی ثبت نشده است']);
+      }
+      addKeyValuePairs(ws, endPairs);
 
-      autoFitColumns(ws);
+      ws.getColumn(1).width = 36;
+      ws.getColumn(2).width = 52;
     }
   }
 

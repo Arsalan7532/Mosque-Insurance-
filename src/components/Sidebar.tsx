@@ -153,8 +153,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ onOpenNewMosque }) => {
         {/* Drawer Header */}
         <div className="p-4 sm:p-5 border-b border-slate-200 bg-gradient-to-l from-emerald-900 to-emerald-800 text-white flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-white/10 backdrop-blur-xs border border-white/20 flex items-center justify-center text-amber-300 shadow-inner">
-              <Building2 className="w-5 h-5" />
+            <div className="w-11 h-11 flex items-center justify-center shrink-0">
+              <img
+                src="/assets/aistudio/logo_gold.png"
+                alt="لوگوی سامانه بیمه مساجد"
+                className="w-full h-full object-contain drop-shadow-sm"
+              />
             </div>
             <div>
               <div className="font-bold text-base leading-tight text-white flex items-center gap-1.5">

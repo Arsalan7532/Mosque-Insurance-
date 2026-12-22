@@ -1,6 +1,41 @@
-__pycache__/
-*.pyc
+# Dependencies & virtual environments
+node_modules/
 venv/
 virtualenv/
-node_modules/
+env/
+.venv/
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Environment variables & API secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+*.env
+*.secret
+secrets.json
+local_settings.py
+backend/bimemasajed1/local_settings.py
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+
+# Databases & backups
 db.sqlite3
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.bak
+*.log
+dist.zip
+
+# OS & editor files
+.DS_Store
+Thumbs.db

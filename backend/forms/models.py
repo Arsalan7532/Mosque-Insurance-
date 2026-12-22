@@ -2,12 +2,54 @@ from django.db import models
 from django.core.validators import MinValueValidator,MaxValueValidator,MinLengthValidator
 class Signup(models.Model):
     username=models.CharField(max_length=20,verbose_name="نام کاربری",unique=True)
+    full_name=models.CharField(max_length=120,verbose_name="نام و نام خانوادگی نماینده مسجد",blank=True,default="")
+    phone=models.CharField(max_length=11,verbose_name="تلفن همراه",blank=True,default="",db_index=True)
+    is_phone_verified=models.BooleanField(default=False,verbose_name="تلفن همراه تأیید شده")
     password=models.CharField(max_length=200,verbose_name="رمز عبور")
     email=models.EmailField(verbose_name="ایمیل",unique=True)
     def __str__(self):
-        return self.username
+        return f"{self.full_name} ({self.username})" if self.full_name else self.username
     class Meta:
         verbose_name="کاربران"
+        verbose_name_plural="کاربران"
+
+
+class OtpCode(models.Model):
+    PURPOSE_CHOICES = [
+        ('signup', 'تأیید ثبت‌نام'),
+        ('login', 'ورود یکبار مصرف'),
+        ('reset_password', 'بازیابی رمز عبور'),
+    ]
+
+    user = models.ForeignKey(
+        Signup,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='otp_codes',
+        verbose_name='کاربر',
+    )
+    username = models.CharField(max_length=40, blank=True, default='', verbose_name='نام کاربری')
+    phone = models.CharField(max_length=11, db_index=True, verbose_name='شماره تلفن همراه')
+    purpose = models.CharField(max_length=20, choices=PURPOSE_CHOICES, db_index=True, verbose_name='نوع درخواست')
+    code = models.CharField(max_length=20, verbose_name='کد تأیید')
+    code_hash = models.CharField(max_length=128, verbose_name='هش امنیتی کد')
+    payload_json = models.TextField(blank=True, default='', verbose_name='داده موقت ثبت‌نام')
+    attempts = models.PositiveSmallIntegerField(default=0, verbose_name='تعداد تلاش ناموفق')
+    is_verified = models.BooleanField(default=False, verbose_name='تأیید شده')
+    consumed = models.BooleanField(default=False, verbose_name='مصرف شده')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='زمان ارسال')
+    expires_at = models.DateTimeField(verbose_name='زمان انقضا')
+    verified_at = models.DateTimeField(null=True, blank=True, verbose_name='زمان تأیید')
+
+    def __str__(self):
+        label = self.username or (self.user.username if self.user_id else 'کاربر جدید')
+        return f"{label} | {self.phone} | {self.code}"
+
+    class Meta:
+        verbose_name = "کد تأیید پیامکی (OTP)"
+        verbose_name_plural = "کدهای تأیید پیامکی (OTP)"
+        ordering = ('-created_at',)
 class MainRegistration(models.Model):
     registration=models.ForeignKey(Signup,on_delete=models.CASCADE,related_name="mosque",verbose_name="کاربر ثبت کننده")
     mosque_name=models.CharField(max_length=50,verbose_name="نام مسجد")
@@ -16,7 +58,7 @@ class MainRegistration(models.Model):
     mosque_postalcode=models.CharField(verbose_name="کدپستی مسجد",validators=[MinLengthValidator(9)],max_length=11)
     mosque_address=models.CharField(max_length=200,verbose_name="آدرس مسجد")
     mosque_phone=models.CharField(verbose_name="تلفن ثابت مسجد",blank=True,max_length=11,validators=[MinLengthValidator(11)])
-    created_phone=models.CharField(verbose_name="تلفن موبایل",max_length=11,validators=[MinLengthValidator(11)],unique=True)
+    created_phone=models.CharField(verbose_name="تلفن موبایل",max_length=11,blank=True,null=True,default="",validators=[MinLengthValidator(11)])
     create_date=models.DateTimeField(auto_now_add=True)
     def __str__(self):
         return self.mosque_name

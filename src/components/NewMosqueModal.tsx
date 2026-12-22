@@ -52,7 +52,7 @@ export const NewMosqueModal: React.FC<NewMosqueModalProps> = ({ isOpen, onClose 
     province: 'تهران',
     city: 'تهران',
     mosque_phone: '',
-    created_phone: currentUser?.phone || '09121234567',
+    created_phone: currentUser?.phone || '',
     mosque_postalcode: '',
     mosque_address: '',
   });
@@ -75,11 +75,6 @@ export const NewMosqueModal: React.FC<NewMosqueModalProps> = ({ isOpen, onClose 
 
     if (!formData.mosque_name.trim()) {
       setError('لطفاً نام مسجد را وارد نمایید.');
-      return;
-    }
-
-    if (!formData.created_phone.trim()) {
-      setError('شماره تلفن همراه نماینده الزامی است.');
       return;
     }
 
@@ -215,15 +210,14 @@ export const NewMosqueModal: React.FC<NewMosqueModalProps> = ({ isOpen, onClose 
 
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
-                شماره همراه نماینده / متقاضی: <span className="text-rose-500">*</span>
+                شماره همراه نماینده / متقاضی (اختیاری):
               </label>
               <input
                 type="text"
-                required
                 name="created_phone"
                 value={formData.created_phone}
                 onChange={handleChange}
-                placeholder="۰۹۱۲۱۲۳۴۵۶۷"
+                placeholder="اختیاری — ۰۹۱۲۱۲۳۴۵۶۷"
                 className="w-full p-2.5 border border-slate-300 rounded-xl font-mono focus:ring-2 focus:ring-emerald-700 focus:outline-none text-left"
               />
             </div>
